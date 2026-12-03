@@ -20,12 +20,29 @@
       </template>
     </MapSidePannel>
 
+    <v-dialog :model-value="isPlaceCreateOpen" max-width="420" persistent eager aria-labelledby="place-create-title">
+      <PlaceCreateDialog
+        v-if="pickedPlaceLocation"
+        :selected-location="pickedPlaceLocation"
+        @reselect="reselectPlaceLocation"
+        @close="closePlaceCreate"
+        @created="onPlaceCreated"
+      />
+    </v-dialog>
+    <div v-if="isPlacePicking" class="place-picking-notice" role="status">
+      지도에서 추가할 장소의 위치를 클릭해 주세요.
+      <button type="button" @click="cancelPlacePicking">취소 (Esc)</button>
+    </div>
+    <v-snackbar v-model="showPlaceCreated" :timeout="5000" role="status">
+      장소가 등록되었습니다.
+    </v-snackbar>
+
     <MapTypeControl
       :current-map-type="currentMapType"
       @change-map-type="changeMapType"
     />
 
-    <div ref="mapElement" class="map"></div>
+    <div ref="mapElement" class="map" :class="{ 'place-picking': isPlacePicking }"></div>
     <v-snackbar v-model="showLocationError" :timeout="6000" role="alert">
       {{ locationError }}
     </v-snackbar>
@@ -33,7 +50,21 @@
       {{ mapRouteError }}
     </v-snackbar>
 
+    <button
+      ref="placeCreateButton"
+      type="button"
+      class="place-add-button"
+      :disabled="isPlaceCreateOpen"
+      :aria-expanded="isPlaceCreateOpen"
+      :aria-pressed="isPlacePicking"
+      @click="openPlaceCreate"
+    >
+      <v-icon icon="mdi-map-marker-plus-outline" size="20" />
+      <span>{{ isPlacePicking ? '위치 선택 취소' : '장소 추가' }}</span>
+    </button>
+
     <div class="map-bottom-right">
+
 
       <div class="location-control">
         <v-chip class="location-chip" size="small" variant="flat">접속 위치</v-chip>
@@ -73,7 +104,7 @@
 
 <script setup>
 // ----- 선언부 ----- //
-import { onMounted, onUnmounted, ref, shallowRef, provide, watch, inject } from "vue";
+import { onMounted, onUnmounted, ref, shallowRef, provide, watch, inject, nextTick } from "vue";
 import { useRoute } from "vue-router";
 import { mapMeta, MAP_TYPE } from "@/common/MapMeta.js";
 import { drawMapMarker, removeMapMarker, clearMapMarkers } from '@/common/MapMarker.js';
@@ -91,6 +122,7 @@ import "ol/ol.css";
 import MapSidePannel from "@/components/map/MapSidePannel.vue";
 import ParkingDetailCard from '@/components/map/parking/ParkingDetailCard.vue';
 import PlaceDetailCard from '@/components/map/place/PlaceDetailCard.vue';
+import PlaceCreateDialog from '@/components/map/place/PlaceCreateDialog.vue';
 import MapTypeControl from "@/components/map/hud/MapTypeControl.vue";
 
 const emit = defineEmits([
@@ -106,6 +138,62 @@ const locationLoading = ref(false);
 const locationError = ref('');
 const showLocationError = ref(false);
 let locationRequestId = 0;
+
+const isPlaceCreateOpen = ref(false);
+const isPlacePicking = ref(false);
+const pickedPlaceLocation = ref(null);
+const placeCreateButton = ref(null);
+const showPlaceCreated = ref(false);
+const placeListVersion = ref(0);
+provide('placeListVersion', placeListVersion);
+
+function openPlaceCreate() {
+  if (isPlacePicking.value) {
+    cancelPlacePicking();
+    return;
+  }
+  sidePanel.value?.closeDetail();
+  isPlacePicking.value = true;
+}
+
+function reselectPlaceLocation() {
+  isPlaceCreateOpen.value = false;
+  isPlacePicking.value = true;
+}
+
+function cancelPlacePicking() {
+  isPlacePicking.value = false;
+  isPlaceCreateOpen.value = pickedPlaceLocation.value != null;
+  if (!isPlaceCreateOpen.value) nextTick(() => placeCreateButton.value?.focus());
+}
+
+function handlePlacePickingKey(event) {
+  if (event.key === 'Escape' && isPlacePicking.value) {
+    event.preventDefault();
+    cancelPlacePicking();
+  }
+}
+
+async function closePlaceCreate() {
+  isPlaceCreateOpen.value = false;
+  isPlacePicking.value = false;
+  pickedPlaceLocation.value = null;
+  await nextTick();
+  placeCreateButton.value?.focus();
+}
+
+function onPlaceCreated(place) {
+  void closePlaceCreate();
+  showPlaceCreated.value = true;
+  placeListVersion.value++;
+  setMapMarkers([
+    ...mapMarkers.value,
+    { id: `location-${place.poiId}`, lat: place.latitude, lng: place.longitude,
+      type: 'cus-location-mark', data: { ...place, id: place.poiId } },
+  ]);
+  focusMapLocation({ ...place, id: place.poiId }, 'location');
+  onShowDetail({ id: place.poiId, kind: 'place' });
+}
 
 const sidePanel = ref(null);
 const route = useRoute();
@@ -140,12 +228,18 @@ const mapMarkers = shallowRef([]);
 let drawnMarkers = new Map();
 const focusedMarkerId = ref(null);
 
-watch(() => route.path, () => sidePanel.value?.closeDetail());
+watch(() => route.path, () => {
+  sidePanel.value?.closeDetail();
+  isPlaceCreateOpen.value = false;
+  isPlacePicking.value = false;
+  pickedPlaceLocation.value = null;
+});
 watch([mapInstance, mapMarkers], syncPlaceClusters);
 watch([mapInstance, mapMarkers, currentLocation, focusedMarkerId], syncMarkers);
 
 // ----- 라이프 사이클 ----- //
 onMounted(() => {
+  window.addEventListener('keydown', handlePlacePickingKey);
   initMap();
   routeDraw = createMapRoute(map);
   if (pendingRoute) setMapRoute(pendingRoute);
@@ -153,6 +247,7 @@ onMounted(() => {
 });
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', handlePlacePickingKey);
   locationRequestId++;
   routeDraw?.destroy();
   routeDraw = null;
@@ -336,6 +431,15 @@ function focusMapLocation(location, markerKind) {
 }
 
 function handleMarkerClick(event) {
+  if (isPlacePicking.value) {
+    const [lng, lat] = toLonLat(event.coordinate, map.getView().getProjection());
+    if (!isValidMarkerCoordinate(lat, lng)) return;
+    pickedPlaceLocation.value = { lat, lng };
+    isPlacePicking.value = false;
+    isPlaceCreateOpen.value = true;
+    return;
+  }
+  if (isPlaceCreateOpen.value) return;
   const feature = map.forEachFeatureAtPixel(event.pixel, (item, layer) => {
     if (layer === placeClusters?.layer ||
         /^cus-(location|parking)-(mark|spotlight)$/.test(item.get('type'))) return item;
@@ -511,6 +615,48 @@ function saveMapView() {
   align-items: flex-end;
   gap: 8px;
 }
+
+.map.place-picking,
+.map.place-picking :deep(.ol-viewport) { cursor: crosshair; }
+
+.place-picking-notice {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1100;
+  max-width: calc(100% - 32px);
+  padding: 12px 16px;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 2px 12px #25351c26;
+  font-size: 13px;
+}
+.place-picking-notice button { margin-left: 12px; color: #356320; font-weight: 600; }
+
+.place-add-button {
+  position: fixed;
+  top: 50%;
+  right: 16px;
+  z-index: 10;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 8px 10px;
+  border: 1px solid #dcdfe4;
+  border-radius: 6px;
+  background: #fff;
+  color: #356320;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.place-add-button:hover { background: #f2f7ed; }
+.place-add-button:focus-visible { outline: 2px solid #356320; outline-offset: 2px; }
+.place-add-button:disabled { opacity: 0.6; cursor: default; }
 
 .location-control {
   position: relative;

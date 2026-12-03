@@ -188,6 +188,7 @@ class HttpClient {
     const error = new Error(message);
     error.code = code;
     error.status = response.status;
+    error.errorDetail = Array.isArray(errorData?.errorDetail) ? errorData.errorDetail : [];
     return error;
   }
 

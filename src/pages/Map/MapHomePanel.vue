@@ -63,6 +63,7 @@ const router = useRouter();
 const util = Util.getInstance();
 const mapInstance = inject('parkingMap', ref(null));
 const pageSize = 10;
+const placeListVersion = inject('placeListVersion', ref(0));
 
 const keyword = ref(null);
 const searchText = ref('');
@@ -88,6 +89,8 @@ watch(mapInstance, (nextMap) => {
   attachedMap.on('change:size', refreshViewport);
   refreshViewport();
 }, { immediate: true });
+
+watch(placeListVersion, () => { void loadPlaces(1); });
 
 onUnmounted(() => {
   detachMap();
