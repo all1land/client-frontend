@@ -19,14 +19,6 @@
 
     <form class="create-form" @submit.prevent="handleSubmit">
       <div class="create-content">
-        <p class="description-text | intro">
-          {{
-            reviewing
-              ? '입력한 정보와 지도 위치를 확인한 후 등록해 주세요.'
-              : '선택한 위치를 확인하고 장소 정보를 입력해 주세요.'
-          }}
-        </p>
-
         <template v-if="!reviewing">
           <!-- 위치 선택 -->
           <section class="location-section" aria-labelledby="place-location-title">
@@ -58,16 +50,16 @@
           <section class="information-section" aria-labelledby="place-information-title">
             <h3 id="place-information-title" class="section-title">장소 정보</h3>
             <v-text-field
+              class="mb-4"
               v-model="form.name"
               label="장소명 *"
               placeholder="예: 마곡나루 카페"
               maxlength="200"
-              :error-messages="errors.name"
-              variant="outlined"
-              density="compact"
-              color="#127ab7"
+              variant="outlined" density="compact" color="#127ab7"
+              hide-details
             />
             <v-select
+              class="mb-4"
               v-model="form.categoryCode"
               :items="categories"
               item-title="name"
@@ -75,52 +67,43 @@
               label="분류 *"
               :loading="categoriesLoading"
               :disabled="categoriesLoading"
-              :error-messages="errors.categoryCode"
-              variant="outlined"
-              density="compact"
-              color="#127ab7"
+              variant="outlined" density="compact" color="#127ab7"
+              hide-details
             />
-            <div v-if="categoriesError" class="category-error" role="alert">
-              <v-icon color="#E7000B" size="18" class="mr-1">mdi-alert-circle-outline</v-icon>
-              <span>{{ categoriesError }}</span>
-              <v-btn size="small" variant="text" color="#127ab7" @click="loadCategories">
-                다시 불러오기
-              </v-btn>
-            </div>
             <v-text-field
+              class="mb-4"
               v-model="form.roadNameAddress"
               label="도로명 주소 *"
               placeholder="도로명과 건물번호 입력"
               maxlength="255"
               :error-messages="errors.roadNameAddress"
-              variant="outlined"
-              density="compact"
-              color="#127ab7"
+              variant="outlined" density="compact" color="#127ab7"
+              hide-details
             />
             <v-text-field
+              class="mb-4"
               v-model="form.lotNumberAddress"
               label="지번 주소 (선택)"
               maxlength="255"
-              variant="outlined"
-              density="compact"
-              color="#127ab7"
+              variant="outlined" density="compact" color="#127ab7"
+              hide-details
             />
             <v-text-field
+              class="mb-4"
               v-model="form.zipCode"
               label="우편번호 (선택)"
               maxlength="10"
-              variant="outlined"
-              density="compact"
-              color="#127ab7"
+              variant="outlined" density="compact" color="#127ab7"
+              hide-details
             />
             <v-text-field
+              class="mb-4"
               v-model="form.phone"
               label="전화번호 (선택)"
               type="tel"
               maxlength="30"
-              variant="outlined"
-              density="compact"
-              color="#127ab7"
+              variant="outlined" density="compact" color="#127ab7"
+              hide-details
             />
             <p class="field-help">
               주소는 직접 입력해 주세요. 입력한 주소와 지도에서 선택한 위치가 일치하는지 확인해 주세요.

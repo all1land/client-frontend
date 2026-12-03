@@ -675,7 +675,7 @@ function saveMapView() {
   border: 1px solid #dcdfe4;
   border-radius: 6px;
   background: #fff;
-  color: #127ab7;
+  color: #4b5565;
   cursor: pointer;
 }
 
