@@ -30,10 +30,12 @@
       />
     </v-dialog>
     <div v-if="isPlacePicking" class="place-picking-notice" role="status">
-      지도에서 추가할 장소의 위치를 클릭해 주세요.
-      <button type="button" @click="cancelPlacePicking">취소 (Esc)</button>
+      <v-icon icon="mdi-map-marker-plus-outline" size="18" color="#127ab7" class="place-picking-notice__icon" />
+      <span class="place-picking-notice__text">지도에서 추가할 장소의 위치를 클릭해 주세요.</span>
+      <button type="button" class="place-picking-notice__cancel" @click="cancelPlacePicking">취소 (Esc)</button>
     </div>
     <v-snackbar v-model="showPlaceCreated" :timeout="5000" role="status">
+      <v-icon icon="mdi-check-circle-outline" size="18" color="#4ADE80" class="mr-2" />
       장소가 등록되었습니다.
     </v-snackbar>
 
@@ -54,13 +56,15 @@
       ref="placeCreateButton"
       type="button"
       class="place-add-button"
+      :class="{ 'place-add-button--active': isPlacePicking }"
       :disabled="isPlaceCreateOpen"
       :aria-expanded="isPlaceCreateOpen"
       :aria-pressed="isPlacePicking"
+      :aria-label="isPlacePicking ? '위치 선택 취소' : '장소 추가'"
+      :title="isPlacePicking ? '위치 선택 취소' : '장소 추가'"
       @click="openPlaceCreate"
     >
-      <v-icon icon="mdi-map-marker-plus-outline" size="20" />
-      <span>{{ isPlacePicking ? '위치 선택 취소' : '장소 추가' }}</span>
+      <v-icon :icon="isPlacePicking ? 'mdi-close' : 'mdi-map-marker-plus-outline'" size="20" />
     </button>
 
     <div class="map-bottom-right">
@@ -625,14 +629,36 @@ function saveMapView() {
   left: 50%;
   transform: translateX(-50%);
   z-index: 1100;
+  display: flex;
+  align-items: center;
+  gap: 8px;
   max-width: calc(100% - 32px);
-  padding: 12px 16px;
+  padding: 10px 12px;
+  border: 1px solid #dcdfe4;
   border-radius: 8px;
   background: #fff;
-  box-shadow: 0 2px 12px #25351c26;
-  font-size: 13px;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
+  color: #364153;
+  font-size: 14px;
+  line-height: 20px;
 }
-.place-picking-notice button { margin-left: 12px; color: #356320; font-weight: 600; }
+
+.place-picking-notice__icon { flex-shrink: 0; }
+
+.place-picking-notice__cancel {
+  flex-shrink: 0;
+  margin-left: 4px;
+  padding: 4px 10px;
+  border: 1px solid #dcdfe4;
+  border-radius: 6px;
+  color: #127ab7;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.place-picking-notice__cancel:hover { background: #f0f7fc; }
+.place-picking-notice__cancel:focus-visible { outline: 2px solid #127ab7; outline-offset: 2px; }
 
 .place-add-button {
   position: fixed;
@@ -642,21 +668,28 @@ function saveMapView() {
   transform: translateY(-50%);
   display: flex;
   align-items: center;
-  gap: 6px;
-  min-height: 36px;
-  padding: 8px 10px;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
   border: 1px solid #dcdfe4;
   border-radius: 6px;
   background: #fff;
-  color: #356320;
-  font-size: 13px;
-  font-weight: 600;
+  color: #127ab7;
   cursor: pointer;
 }
 
-.place-add-button:hover { background: #f2f7ed; }
-.place-add-button:focus-visible { outline: 2px solid #356320; outline-offset: 2px; }
+.place-add-button:hover { background: #f0f7fc; }
+.place-add-button:focus-visible { outline: 2px solid #127ab7; outline-offset: 2px; }
 .place-add-button:disabled { opacity: 0.6; cursor: default; }
+
+/* 위치 선택 중 */
+.place-add-button--active {
+  border-color: #127ab7;
+  background: #127ab7;
+  color: #fff;
+}
+.place-add-button--active:hover { background: #0f6aa0; }
 
 .location-control {
   position: relative;
