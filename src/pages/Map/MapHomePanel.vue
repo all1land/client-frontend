@@ -101,6 +101,7 @@
 
   <!-- 페이지네이션 -->
   <div v-if="pageCount > 1" class="place-pagination">
+    <p v-if="isListLimited" class="page-limit-hint">목록은 최대 10페이지까지 표시합니다. 더 가까이 확대하면 전체 결과를 볼 수 있습니다.</p>
     <v-pagination
       :model-value="pageIndex"
       :length="pageCount"
@@ -125,6 +126,8 @@ import PlaceCard from '@/components/map/place/PlaceCard.vue';
 
 // ----- 상수 ----- //
 const PAGE_SIZE = 10;
+const DEFAULT_PAGE_LIMIT = 10;
+const CLOSE_VIEW_ZOOM = 18;
 const VIEWPORT_DEBOUNCE_MS = 300;
 const ROUTE_SEARCH_STORAGE_KEY = 'route-search';
 const MARKER_TYPE = 'cus-location-mark';
@@ -168,6 +171,7 @@ const loading = ref(false);
 const errorMessage = ref('');
 const pageIndex = ref(1);
 const pageCount = ref(0);
+const isListLimited = ref(false);
 
 // 비반응형 상태
 let attachedMap = null;
@@ -293,6 +297,7 @@ function resetResults() {
   places.value = [];
   pageIndex.value = 1;
   pageCount.value = 0;
+  isListLimited.value = false;
   emit('close-detail');
   emit('update-map-markers', []);
 }
@@ -362,24 +367,28 @@ async function loadPlaces(nextPage) {
   if (!viewport) return;
   clearTimeout(refreshTimer);
   const currentRequest = ++requestId;
+  const pageLimit = (attachedMap?.getView().getZoom() ?? 0) >= CLOSE_VIEW_ZOOM ? Infinity : DEFAULT_PAGE_LIMIT;
+  const requestedPage = Math.max(1, Math.min(nextPage, pageLimit));
   loading.value = true;
   errorMessage.value = '';
 
   try {
     const response = await HttpHandler.listPlaces({
-      ...viewport, keyword: appliedKeyword, categoryCode: placeCategoryCode.value, pageIndex: nextPage, pageSize: PAGE_SIZE,
+      ...viewport, keyword: appliedKeyword, categoryCode: placeCategoryCode.value, pageIndex: requestedPage, pageSize: PAGE_SIZE,
     });
     if (currentRequest !== requestId) return;
 
     const { items, markers, pagination } = normalizePlaceSearchResponse(response);
-    // 요청한 페이지가 마지막 페이지를 넘으면 마지막 페이지로 다시 조회
-    if (pagination.pageNum > 0 && nextPage > pagination.pageNum) {
-      return await loadPlaces(pagination.pageNum);
+    const visiblePageCount = Math.min(pagination.pageNum, pageLimit);
+    // 실제 마지막 페이지와 확대 수준별 표시 범위를 함께 적용한다.
+    if (visiblePageCount > 0 && requestedPage > visiblePageCount) {
+      return await loadPlaces(visiblePageCount);
     }
 
     places.value = items.map(transformPlace);
     pageIndex.value = pagination.pageNum > 0 ? pagination.pageIndex : 1;
-    pageCount.value = pagination.pageNum;
+    pageCount.value = visiblePageCount;
+    isListLimited.value = pagination.pageNum > visiblePageCount;
     scrollListToTop();
     emit('update-map-markers', buildMarkers(markers));
   } catch (error) {
@@ -564,6 +573,8 @@ function selectDestination(place) {
   padding: 8px 0;
   border-top: 1px solid #E5E7EB;
 }
+
+.page-limit-hint { margin: 0 12px 6px; color: #6a7282; font-size: 11px; line-height: 1.6; }
 
 /* 테마 색 대신 무채색으로 현재 페이지만 구분 */
 .place-pagination :deep(.v-pagination__item--is-active .v-btn) {
