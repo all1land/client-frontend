@@ -64,19 +64,19 @@
   </div>
 
   <!-- 목록 헤더 -->
-  <h2 class="list-header">{{ searched || placeCategoryCode ? '검색 결과' : '주변' }}</h2>
-  <div v-if="placeCategoryCode" class="active-filters" aria-label="적용 중인 필터">
-    <span class="active-filters-label">적용 중</span>
-    <div class="active-filter-chip">
+  <div class="list-header-row">
+    <h2 class="list-header">{{ searched || placeCategoryCode ? '검색 결과' : '주변' }}</h2>
+    <span v-if="placeCategoryCode" class="active-filter-chip">
       <span class="active-filter-name">{{ activeCategoryLabel }}</span>
-      <button type="button" class="active-filter-remove"
-        :aria-label="`${activeCategoryLabel} 카테고리 필터 해제`" @click="clearCategoryFilter">
-        <v-icon icon="mdi-close" size="15" />
+      <button
+        type="button"
+        class="active-filter-remove"
+        :aria-label="`${activeCategoryLabel} 카테고리 필터 해제`"
+        @click="clearCategoryFilter"
+      >
+        <v-icon icon="mdi-close" size="12" />
       </button>
-    </div>
-  </div>
-  <div class="list-loading" aria-hidden="true">
-    <v-progress-linear v-if="loading" indeterminate color="#127ab7" height="2" />
+    </span>
   </div>
 
   <!-- 목록 -->
@@ -101,7 +101,6 @@
 
   <!-- 페이지네이션 -->
   <div v-if="pageCount > 1" class="place-pagination">
-    <p v-if="isListLimited" class="page-limit-hint">목록은 최대 10페이지까지 표시합니다. 더 가까이 확대하면 전체 결과를 볼 수 있습니다.</p>
     <v-pagination
       :model-value="pageIndex"
       :length="pageCount"
@@ -519,26 +518,67 @@ function selectDestination(place) {
 .history-clear:focus-visible { outline: 2px solid #127ab7; outline-offset: 1px; }
 
 /* ----- 목록 헤더 ----- */
-.list-header {
-  margin: 0;
+.list-header-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   padding: 12px 12px 8px;
+}
+
+.list-header {
+  flex-shrink: 0;
+  margin: 0;
   font-size: 15px;
   font-weight: 600;
   line-height: 22px;
   color: #364153;
 }
 
-.active-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 12px 10px; }
-.active-filters-label { color: #6a7282; font-size: 11px; }
-.active-filter-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 5px 3px 10px; border: 1px solid #c9e3f3; border-radius: 16px; background: #edf7fd; color: #127ab7; font-size: 12px; font-weight: 600; }
-.active-filter-name { min-width: 0; overflow-wrap: anywhere; }
-.active-filter-remove { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; }
-.active-filter-remove:hover { background: #d6ecfa; }
+.active-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px 0 8px;
+  border-radius: 11px;
+  background: #F3F4F6;
+  color: #364153;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.active-filter-remove:hover { background: #E5E7EB; }
 .active-filter-remove:focus-visible { outline: 2px solid #127ab7; outline-offset: 1px; }
 
-.list-loading {
-  height: 2px;
+.active-filter-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
+
+.active-filter-remove {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  color: #6A7282;
+}
+
+/* 작은 버튼의 터치 영역 확보 */
+.active-filter-remove::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+.active-filter-remove:hover { background: #d6ecfa; }
+.active-filter-remove:focus-visible { outline: 2px solid #127ab7; outline-offset: 1px; }
+.active-filter-remove .v-icon { color: inherit; }
 
 /* ----- 목록 ----- */
 .container-list {
