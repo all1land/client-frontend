@@ -449,6 +449,7 @@ export async function listPlaces(params = {}) {
       pageIndex: params.pageIndex ?? 1,
       pageSize: params.pageSize ?? 10,
       keyword: params.keyword ?? '',
+      categoryCode: params.categoryCode ?? '',
       zoom: params.zoom,
       minLat: params.minLat,
       minLon: params.minLon,

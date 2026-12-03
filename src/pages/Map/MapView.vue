@@ -39,10 +39,13 @@
       장소가 등록되었습니다.
     </v-snackbar>
 
-    <MapTypeControl
-      :current-map-type="currentMapType"
-      @change-map-type="changeMapType"
-    />
+    <div class="map-top-controls">
+      <PlaceCategoryFilter :model-value="placeCategoryCode" @update:model-value="selectPlaceCategory" @loaded="placeCategoryOptions = $event" />
+      <MapTypeControl
+        :current-map-type="currentMapType"
+        @change-map-type="changeMapType"
+      />
+    </div>
 
     <div ref="mapElement" class="map" :class="{ 'place-picking': isPlacePicking }"></div>
     <v-snackbar v-model="showLocationError" :timeout="6000" role="alert">
@@ -109,7 +112,7 @@
 <script setup>
 // ----- 선언부 ----- //
 import { onMounted, onUnmounted, ref, shallowRef, provide, watch, inject, nextTick } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { mapMeta, MAP_TYPE } from "@/common/MapMeta.js";
 import { drawMapMarker, removeMapMarker, clearMapMarkers } from '@/common/MapMarker.js';
 import { createPlaceClusters } from '@/common/PlaceClusters.js';
@@ -128,6 +131,7 @@ import ParkingDetailCard from '@/components/map/parking/ParkingDetailCard.vue';
 import PlaceDetailCard from '@/components/map/place/PlaceDetailCard.vue';
 import PlaceCreateDialog from '@/components/map/place/PlaceCreateDialog.vue';
 import MapTypeControl from "@/components/map/hud/MapTypeControl.vue";
+import PlaceCategoryFilter from "@/components/map/hud/PlaceCategoryFilter.vue";
 
 const emit = defineEmits([
   "show-right-btn",
@@ -150,6 +154,15 @@ const placeCreateButton = ref(null);
 const showPlaceCreated = ref(false);
 const placeListVersion = ref(0);
 provide('placeListVersion', placeListVersion);
+const placeCategoryCode = ref('');
+provide('placeCategoryCode', placeCategoryCode);
+const placeCategoryOptions = ref([]);
+provide('placeCategoryOptions', placeCategoryOptions);
+
+function selectPlaceCategory(code) {
+  placeCategoryCode.value = code;
+  if (route.name !== 'MapHome') void router.push({ name: 'MapHome' });
+}
 
 function openPlaceCreate() {
   if (isPlacePicking.value) {
@@ -201,6 +214,7 @@ function onPlaceCreated(place) {
 
 const sidePanel = ref(null);
 const route = useRoute();
+const router = useRouter();
 
 function onShowDetail(item) {
   if (item?.id == null) return;
@@ -607,6 +621,25 @@ function saveMapView() {
 .map {
   width: 100%;
   height: 100%;
+}
+
+.map-top-controls {
+  position: absolute;
+  top: 16px;
+  left: 316px;
+  right: 16px;
+  z-index: 10;
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  pointer-events: none;
+}
+.map-top-controls > * { pointer-events: auto; }
+@media (max-width: 760px) {
+  .map-top-controls { left: 316px; gap: 8px; }
+}
+@media (max-width: 540px) {
+  .map-top-controls { left: 16px; }
 }
 
 .map-bottom-right {

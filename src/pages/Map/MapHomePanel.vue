@@ -4,7 +4,7 @@
     <v-combobox
       v-model="keyword"
       v-model:search="searchText"
-      :items="searchHistoryItems"
+      :items="searchSuggestions"
       item-title="keyword"
       item-value="keyword"
       :return-object="false"
@@ -19,7 +19,7 @@
       color="#127ab7"
       hide-details
       clearable
-      placeholder="장소 검색"
+      :placeholder="selectedCategoryName ? `${selectedCategoryName} 내 장소 검색` : '장소 검색'"
       @keydown.enter.prevent="searchPlaces()"
       @click:clear="searchPlaces('')"
     >
@@ -42,12 +42,13 @@
           v-bind="itemProps"
           class="history-item"
           density="compact"
-          prepend-icon="mdi-history"
+          :prepend-icon="item.raw.categoryCode ? 'mdi-shape-outline' : 'mdi-history'"
           role="option"
-          @click="searchPlaces(item.raw.keyword)"
+          @click="selectSearchSuggestion(item.raw)"
         >
           <template #append>
-            <button
+            <span v-if="item.raw.categoryCode" class="category-suggestion-label">카테고리</span>
+            <button v-else
               type="button"
               class="history-remove"
               :aria-label="`${item.raw.keyword} 검색 기록 삭제`"
@@ -63,7 +64,17 @@
   </div>
 
   <!-- 목록 헤더 -->
-  <h2 class="list-header">{{ searched ? '검색 결과' : '주변' }}</h2>
+  <h2 class="list-header">{{ searched || placeCategoryCode ? '검색 결과' : '주변' }}</h2>
+  <div v-if="placeCategoryCode" class="active-filters" aria-label="적용 중인 필터">
+    <span class="active-filters-label">적용 중</span>
+    <div class="active-filter-chip">
+      <span class="active-filter-name">{{ activeCategoryLabel }}</span>
+      <button type="button" class="active-filter-remove"
+        :aria-label="`${activeCategoryLabel} 카테고리 필터 해제`" @click="clearCategoryFilter">
+        <v-icon icon="mdi-close" size="15" />
+      </button>
+    </div>
+  </div>
   <div class="list-loading" aria-hidden="true">
     <v-progress-linear v-if="loading" indeterminate color="#127ab7" height="2" />
   </div>
@@ -104,7 +115,7 @@
 </template>
 
 <script setup>
-import { onMounted, onUnmounted, ref, watch, inject } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch, inject } from 'vue';
 import { toLonLat, transformExtent } from 'ol/proj';
 import { useRouter } from 'vue-router';
 import * as HttpHandler from '@/common/HttpHandler.js';
@@ -131,11 +142,25 @@ const router = useRouter();
 const util = Util.getInstance();
 const mapInstance = inject('parkingMap', ref(null));
 const placeListVersion = inject('placeListVersion', ref(0));
+const placeCategoryCode = inject('placeCategoryCode', ref(''));
+const placeCategoryOptions = inject('placeCategoryOptions', ref([]));
+const selectedCategoryName = computed(() =>
+  placeCategoryOptions.value.find((item) => item.code === placeCategoryCode.value)?.name ?? '',
+);
+
+const activeCategoryLabel = computed(() => selectedCategoryName.value || placeCategoryCode.value);
 
 // 화면 상태
 const keyword = ref(null);
 const searchText = ref('');
 const searchHistoryItems = ref([]);
+const searchSuggestions = computed(() => {
+  const query = String(searchText.value ?? '').trim().toLocaleLowerCase();
+  const categoryItems = (query ? placeCategoryOptions.value : [])
+    .filter((item) => item.name.toLocaleLowerCase().includes(query) || item.code.toLocaleLowerCase().includes(query))
+    .map((item) => ({ keyword: item.name, categoryCode: item.code }));
+  return [...searchHistoryItems.value, ...categoryItems];
+});
 const places = ref([]);
 const resultList = ref(null);
 const searched = ref(false);
@@ -164,6 +189,11 @@ watch(mapInstance, (nextMap) => {
 }, { immediate: true });
 
 watch(placeListVersion, () => { void loadPlaces(1); });
+watch(placeCategoryCode, () => {
+  requestId++;
+  resetResults();
+  void loadPlaces(1);
+});
 
 onUnmounted(() => {
   detachMap();
@@ -226,6 +256,25 @@ function refreshViewport() {
 }
 
 // ----- 검색 ----- //
+function clearCategoryFilter() {
+  placeCategoryCode.value = '';
+}
+
+function selectSearchSuggestion(item) {
+  if (!item.categoryCode) {
+    searchPlaces(item.keyword);
+    return;
+  }
+  appliedKeyword = '';
+  keyword.value = null;
+  searchText.value = '';
+  searched.value = false;
+  if (placeCategoryCode.value === item.categoryCode) {
+    resetResults();
+    void loadPlaces(1);
+  } else placeCategoryCode.value = item.categoryCode;
+}
+
 function searchPlaces(value = String(searchText.value ?? '').trim()) {
   appliedKeyword = value;
   keyword.value = value;
@@ -318,7 +367,7 @@ async function loadPlaces(nextPage) {
 
   try {
     const response = await HttpHandler.listPlaces({
-      ...viewport, keyword: appliedKeyword, pageIndex: nextPage, pageSize: PAGE_SIZE,
+      ...viewport, keyword: appliedKeyword, categoryCode: placeCategoryCode.value, pageIndex: nextPage, pageSize: PAGE_SIZE,
     });
     if (currentRequest !== requestId) return;
 
@@ -403,6 +452,8 @@ function selectDestination(place) {
   color: #127ab7;
 }
 
+.category-suggestion-label { color: #127ab7; font-size: 11px; }
+
 /* ----- 최근 검색 (드롭다운) ----- */
 .history-header {
   display: flex;
@@ -467,6 +518,14 @@ function selectDestination(place) {
   line-height: 22px;
   color: #364153;
 }
+
+.active-filters { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 0 12px 10px; }
+.active-filters-label { color: #6a7282; font-size: 11px; }
+.active-filter-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; padding: 3px 5px 3px 10px; border: 1px solid #c9e3f3; border-radius: 16px; background: #edf7fd; color: #127ab7; font-size: 12px; font-weight: 600; }
+.active-filter-name { min-width: 0; overflow-wrap: anywhere; }
+.active-filter-remove { display: inline-flex; flex-shrink: 0; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 50%; }
+.active-filter-remove:hover { background: #d6ecfa; }
+.active-filter-remove:focus-visible { outline: 2px solid #127ab7; outline-offset: 1px; }
 
 .list-loading {
   height: 2px;
