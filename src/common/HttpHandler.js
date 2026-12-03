@@ -461,6 +461,32 @@ export async function getDetailPlace(params = {}) {
   return request('GET', `/places/${encodeURIComponent(params.placeId)}`);
 }
 
+export async function createPlace(params = {}) {
+  return request('POST', '/places', {
+    body: compact({
+      name: params.name,
+      categoryCode: params.categoryCode,
+      roadNameAddress: params.roadNameAddress,
+      lotNumberAddress: params.lotNumberAddress,
+      zipCode: params.zipCode,
+      phone: params.phone,
+      latitude: params.latitude,
+      longitude: params.longitude,
+      entranceLatitude: params.entranceLatitude,
+      entranceLongitude: params.entranceLongitude,
+    }),
+  });
+}
+
+export async function deletePlace(params = {}) {
+  return request('DELETE', `/places/${encodeURIComponent(params.placeId)}`);
+}
+
+export async function createPlaceReview(params = {}) {
+  return request('POST', `/places/${encodeURIComponent(params.placeId)}`);
+}
+
+
 // ----- 주차장 조회 ----- //
 export async function nearbyParking(params = {}) {
   return request('GET', '/parking-lots/nearby', {
