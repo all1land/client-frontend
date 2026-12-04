@@ -76,7 +76,6 @@
 
   <v-divider />
 
-  
   <DirectionResult v-if="routesResponse" :result="routesResponse.data" />
   <h2 v-else class="list-header">주차장</h2>
   
@@ -84,7 +83,7 @@
     <v-icon icon="mdi-alert-circle-outline" size="18" />
     <span>{{ routesError }}</span>
   </div>
-  
+
   <ParkingList
     v-if="!routesResponse"
     :items="parkingList"
@@ -118,7 +117,7 @@ const radiusMeters = ref(1000);
 
 const parkingList = ref([]);
 const parkingLoading = ref(false);
-const parkingError = ref('');
+const parkingFetchFailed = ref(false);
 const ParkingErrMsg = ref('');
 
 const recommendedParkingIds = ref([]);
@@ -201,7 +200,7 @@ watch([departure, arrival, parking, parkingList], () => {
 
 // 주차장 목록 안내 상태 계산
 watch(
-  [arrival, departure, parkingLoading, parkingError, parkingList],
+  [arrival, departure, radiusMeters, parkingLoading, parkingFetchFailed, parkingList],
   () => {
     let msg = '';
     switch (true) {
@@ -211,10 +210,16 @@ watch(
       case !Number.isFinite(departure.value.lat) || !Number.isFinite(departure.value.lng):
         msg = '현재 위치를 알 수 없습니다. 브라우저와 기기의 위치 정보 권한을 허용했는지 확인해주세요.';
         break;
+      case !hasValidArrivalCoordinates():
+        msg = '도착지 좌표를 확인해주세요.';
+        break;
+      case !Number.isFinite(radiusMeters.value) || radiusMeters.value <= 0:
+        msg = '검색 반경을 확인해주세요.';
+        break;
       case parkingLoading.value:
         msg = '주차장을 조회하고 있습니다.';
         break;
-      case Boolean(parkingError.value):
+      case parkingFetchFailed.value:
         msg = '조건에 맞는 주차장을 조회하지 못했습니다. 잠시 후 다시 시도해주세요.';
         break;
       case !parkingList.value.length:
@@ -324,22 +329,22 @@ function updateRouteSearch() {
   }
 }
 
+function hasValidArrivalCoordinates() {
+  const { lat, lng } = arrival.value;
+  return Number.isFinite(lat) && Number.isFinite(lng) &&
+    lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+}
+
 async function fetchListParking() {
   const requestId = ++parkingRequestId;
   const { lat, lng } = arrival.value;
   const radius = radiusMeters.value;
   parkingList.value = [];
-  parkingError.value = '';
+  parkingFetchFailed.value = false;
   parkingLoading.value = false;
   recommendedParkingIds.value = [];
 
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) ||
-      lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-    parkingError.value = '도착지 좌표를 확인해주세요.';
-    return;
-  }
-  if (!Number.isFinite(radius) || radius <= 0) {
-    parkingError.value = '검색 반경을 확인해주세요.';
+  if (!hasValidArrivalCoordinates() || !Number.isFinite(radius) || radius <= 0) {
     return;
   }
 
@@ -375,7 +380,8 @@ async function fetchListParking() {
     }
   } catch (error) {
     if (requestId !== parkingRequestId) return;
-    parkingError.value = error.message || '주차장 목록 조회에 실패했습니다.';
+    console.error('주차장 목록 조회 실패:', error);
+    parkingFetchFailed.value = true;
   } finally {
     if (requestId === parkingRequestId) {
       parkingLoading.value = false;

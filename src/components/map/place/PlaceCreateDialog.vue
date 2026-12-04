@@ -106,7 +106,7 @@
               hide-details
             />
             <p class="field-help">
-              {{ addressMessage || '자동 입력된 주소와 지도에서 선택한 위치가 일치하는지 확인해 주세요.' }}
+              주소는 직접 입력해 주세요. 입력한 주소와 지도에서 선택한 위치가 일치하는지 확인해 주세요.
             </p>
           </section>
         </template>
@@ -206,22 +206,9 @@ const reviewing = ref(false);
 const submitting = ref(false);
 const submitError = ref('');
 const errorDetails = ref([]);
-const addressMessage = ref('');
-let addressRequestId = 0;
-let lastAutoAddress = '';
-let lastAutoLotAddress = '';
-let lastAutoZip = '';
 let attachedMap = null;
 let disposed = false;
 const placeMarkerId = 'place-create-position';
-
-watch(() => form.roadNameAddress, (address) => {
-  if (lastAutoAddress && address !== lastAutoAddress) {
-    if (form.zipCode === lastAutoZip) form.zipCode = '';
-    lastAutoAddress = '';
-    lastAutoZip = '';
-  }
-});
 
 const reviewItems = computed(() => [
   { label: '장소명', value: form.name.trim() },
@@ -235,7 +222,7 @@ const reviewItems = computed(() => [
   { label: '전화번호', value: form.phone.trim() },
   { label: '장소 위치 (위도, 경도)', value: formatLocation(location.value) },
 ]);
-
+s
 watch(mapInstance, (map) => {
   detachMap();
   attachedMap = map;
@@ -248,7 +235,6 @@ watch(() => props.selectedLocation, (coordinate) => {
     : null;
   errors.value = { ...errors.value, location: '' };
   syncDraftMarkers();
-  void loadAddress(coordinate);
 }, { immediate: true });
 
 // ----- 라이프 사이클 ----- //
@@ -259,47 +245,10 @@ onMounted(() => {
 
 onUnmounted(() => {
   disposed = true;
-  addressRequestId++;
   detachMap();
 });
 
 // ----- 함수 정의 ----- //
-async function loadAddress(coordinate) {
-  const requestId = ++addressRequestId;
-  if (!coordinate || !Number.isFinite(coordinate.lat) || !Number.isFinite(coordinate.lng)) return;
-  if (lastAutoAddress && form.roadNameAddress === lastAutoAddress) form.roadNameAddress = '';
-  if (lastAutoLotAddress && form.lotNumberAddress === lastAutoLotAddress) form.lotNumberAddress = '';
-  if (lastAutoZip && form.zipCode === lastAutoZip) form.zipCode = '';
-  lastAutoAddress = '';
-  lastAutoLotAddress = '';
-  lastAutoZip = '';
-  const originalAddress = form.roadNameAddress;
-  const originalLotAddress = form.lotNumberAddress;
-  const originalZip = form.zipCode;
-  addressMessage.value = '주소를 조회하고 있습니다.';
-  try {
-    const response = await HttpHandler.reverseGeocode(coordinate.lat, coordinate.lng);
-    if (disposed || requestId !== addressRequestId) return;
-    if (response.data?.lotNumberAddress && form.lotNumberAddress === originalLotAddress) {
-      lastAutoLotAddress = response.data.lotNumberAddress;
-      form.lotNumberAddress = lastAutoLotAddress;
-    }
-    if (response.data?.roadNameAddress && form.roadNameAddress === originalAddress) {
-      lastAutoAddress = response.data.roadNameAddress;
-      form.roadNameAddress = lastAutoAddress;
-      if (response.data?.zipCode && form.zipCode === originalZip) {
-        lastAutoZip = response.data.zipCode;
-        form.zipCode = lastAutoZip;
-      }
-    }
-    addressMessage.value = response.data?.roadNameAddress
-      ? response.data?.zipCode ? '자동 입력된 주소와 지도에서 선택한 위치가 일치하는지 확인해 주세요.' : '우편번호를 찾지 못했습니다. 주소를 확인하고 직접 입력해 주세요.'
-      : '주소를 찾지 못했습니다. 직접 입력해 주세요.';
-  } catch {
-    if (!disposed && requestId === addressRequestId) addressMessage.value = '주소 조회에 실패했습니다. 직접 입력해 주세요.';
-  }
-}
-
 function detachMap() {
   if (!attachedMap) return;
 
