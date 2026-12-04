@@ -67,10 +67,12 @@ const placeDetail = ref(null);
 const placeDetailLoading = ref(false);
 const placeDetailError = ref('');
 const placeCategories = ref([]);
+
 const categoryName = computed(() => {
     const code = placeDetail.value?.categoryCode;
     return placeCategories.value.find((item) => item.code === code)?.name || code || '장소';
 });
+
 let detailRequestId = 0;
 let disposed = false;
 
@@ -131,7 +133,6 @@ async function fetchGetDetailPlace(placeId) {
         if (!disposed && requestId === detailRequestId) placeDetailLoading.value = false;
     }
 }
-
 </script>
 
 <style scoped>

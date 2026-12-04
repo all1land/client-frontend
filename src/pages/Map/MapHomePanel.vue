@@ -360,9 +360,11 @@ function scrollListToTop() {
 async function loadPlaces(nextPage) {
   if (!viewport) return;
   clearTimeout(refreshTimer);
+
   const currentRequest = ++requestId;
   const pageLimit = (attachedMap?.getView().getZoom() ?? 0) >= CLOSE_VIEW_ZOOM ? Infinity : DEFAULT_PAGE_LIMIT;
   const requestedPage = Math.max(1, Math.min(nextPage, pageLimit));
+
   loading.value = true;
   errorMessage.value = '';
 
@@ -382,13 +384,16 @@ async function loadPlaces(nextPage) {
     places.value = items.map(transformPlace);
     pageIndex.value = pagination.pageNum > 0 ? pagination.pageIndex : 1;
     pageCount.value = visiblePageCount;
+
     isListLimited.value = pagination.pageNum > visiblePageCount;
     scrollListToTop();
     emit('update-map-markers', buildMarkers(markers));
+
   } catch (error) {
     if (currentRequest !== requestId) return;
     errorMessage.value = MESSAGES.loadFailed;
     console.error('장소 검색 실패:', error);
+    
   } finally {
     if (currentRequest === requestId) loading.value = false;
   }

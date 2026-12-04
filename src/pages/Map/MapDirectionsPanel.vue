@@ -256,12 +256,14 @@ function handleEvent(action, payload) {
 
     case 'select':
       if (!payload) break;
+
       parking.value = {
         id: payload.id,
         lat: payload.lat ?? payload.latitude ?? null,
         lng: payload.lng ?? payload.longitude ?? null,
         name: payload.name ?? payload.address ?? '',
       };
+      
       if (payload.id != null) emit('close-detail', payload);
       break;
 
@@ -382,6 +384,7 @@ async function fetchListParking() {
     if (requestId !== parkingRequestId) return;
     console.error('주차장 목록 조회 실패:', error);
     parkingFetchFailed.value = true;
+    
   } finally {
     if (requestId === parkingRequestId) {
       parkingLoading.value = false;

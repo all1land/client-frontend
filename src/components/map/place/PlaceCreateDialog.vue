@@ -165,16 +165,7 @@
 
 <script setup>
 // ----- 선언부 ----- //
-import {
-  computed,
-  inject,
-  nextTick,
-  onMounted,
-  onUnmounted,
-  reactive,
-  ref,
-  watch,
-} from 'vue';
+import { computed, inject, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue';
 import * as HttpHandler from '@/common/HttpHandler.js';
 import { drawMapMarker, removeMapMarker } from '@/common/MapMarker.js';
 
@@ -184,6 +175,7 @@ const props = defineProps({
     default: null,
   },
 });
+
 const emit = defineEmits(['close', 'created', 'reselect']);
 
 const mapInstance = inject('parkingMap', ref(null));
@@ -222,7 +214,7 @@ const reviewItems = computed(() => [
   { label: '전화번호', value: form.phone.trim() },
   { label: '장소 위치 (위도, 경도)', value: formatLocation(location.value) },
 ]);
-s
+
 watch(mapInstance, (map) => {
   detachMap();
   attachedMap = map;
