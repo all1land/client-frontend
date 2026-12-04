@@ -1,7 +1,7 @@
 <template>
   <div class="map-view">
 
-    <MapSidePannel ref="sidePanel">
+    <MapSidePannel ref="sidePanel" @fold-change="isSidePanelFolded = $event">
       <router-view
         @update-map-markers="setMapMarkers"
         @update-map-route="setMapRoute"
@@ -39,8 +39,13 @@
       장소가 등록되었습니다.
     </v-snackbar>
 
-    <div class="map-top-controls">
-      <PlaceCategoryFilter :model-value="placeCategoryCode" @update:model-value="selectPlaceCategory" @loaded="placeCategoryOptions = $event" />
+    <div class="map-top-controls" :class="{ 'map-top-controls--folded': isSidePanelFolded }">
+      <PlaceCategoryFilter
+        v-show="route.name === 'MapHome'"
+        :model-value="placeCategoryCode"
+        @update:model-value="selectPlaceCategory"
+        @loaded="placeCategoryOptions = $event"
+      />
       <MapTypeControl
         :current-map-type="currentMapType"
         @change-map-type="changeMapType"
@@ -112,7 +117,7 @@
 <script setup>
 // ----- 선언부 ----- //
 import { onMounted, onUnmounted, ref, shallowRef, provide, watch, inject, nextTick } from "vue";
-import { useRoute, useRouter } from "vue-router";
+import { useRoute } from "vue-router";
 import { mapMeta, MAP_TYPE } from "@/common/MapMeta.js";
 import { drawMapMarker, removeMapMarker, clearMapMarkers } from '@/common/MapMarker.js';
 import { createPlaceClusters } from '@/common/PlaceClusters.js';
@@ -161,7 +166,6 @@ provide('placeCategoryOptions', placeCategoryOptions);
 
 function selectPlaceCategory(code) {
   placeCategoryCode.value = code;
-  if (route.name !== 'MapHome') void router.push({ name: 'MapHome' });
 }
 
 function openPlaceCreate() {
@@ -213,8 +217,8 @@ function onPlaceCreated(place) {
 }
 
 const sidePanel = ref(null);
+const isSidePanelFolded = ref(false);
 const route = useRoute();
-const router = useRouter();
 
 function onShowDetail(item) {
   if (item?.id == null) return;
@@ -633,13 +637,13 @@ function saveMapView() {
   align-items: flex-start;
   gap: 16px;
   pointer-events: none;
+  transition: left 0.3s ease;
 }
 .map-top-controls > * { pointer-events: auto; }
+.map-top-controls--folded { left: 16px; }
+.map-top-controls > :last-child { margin-left: auto; }
 @media (max-width: 760px) {
-  .map-top-controls { left: 316px; gap: 8px; }
-}
-@media (max-width: 540px) {
-  .map-top-controls { left: 16px; }
+  .map-top-controls { gap: 8px; }
 }
 
 .map-bottom-right {
