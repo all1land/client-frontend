@@ -441,6 +441,10 @@ export async function listCommonCodes(groupCode, params = {}) {
 }
 
 // ----- 장소 API ----- //
+export async function reverseGeocode(latitude, longitude) {
+  return request('GET', '/places/reverse-geocode', { params: { latitude, longitude } });
+}
+
 export async function listPlaces(params = {}) {
   return request('GET', '/places/list', {
     params: {
