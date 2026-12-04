@@ -11,14 +11,9 @@
       no-filter
       prepend-inner-icon="mdi-magnify"
       class="inputbox"
-      variant="outlined"
-      density="compact"
-      rounded="lg"
-      bg-color="#ffffff"
-      base-color="#dcdfe4"
-      color="#127ab7"
-      hide-details
-      clearable
+      variant="outlined" density="compact" rounded="lg"
+      bg-color="#ffffff" base-color="#364153" color="#127ab7"
+      hide-details clearable
       :placeholder="selectedCategoryName ? `${selectedCategoryName} 내 장소 검색` : '장소 검색'"
       @keydown.enter.prevent="searchPlaces()"
       @click:clear="searchPlaces('')"

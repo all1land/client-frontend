@@ -76,14 +76,15 @@
 
   <v-divider />
 
+  
+  <DirectionResult v-if="routesResponse" :result="routesResponse.data" />
+  <h2 v-else class="list-header">주차장</h2>
+  
   <div v-if="routesError" class="state-message state-message--error" role="alert">
     <v-icon icon="mdi-alert-circle-outline" size="18" />
     <span>{{ routesError }}</span>
   </div>
-
-  <DirectionResult v-if="routesResponse" :result="routesResponse.data" />
-  <h2 v-else class="list-header">주차장</h2>
-
+  
   <ParkingList
     v-if="!routesResponse"
     :items="parkingList"
