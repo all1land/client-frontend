@@ -117,8 +117,9 @@
 <script setup>
 // ----- 선언부 ----- //
 import { onMounted, onUnmounted, ref, shallowRef, provide, watch, inject, nextTick } from "vue";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 import { mapMeta, MAP_TYPE } from "@/common/MapMeta.js";
+import Util from "@/common/Util.js";
 import { drawMapMarker, removeMapMarker, clearMapMarkers } from '@/common/MapMarker.js';
 import { createPlaceClusters } from '@/common/PlaceClusters.js';
 import { createMapRoute } from '@/common/MapRoute.js';
@@ -146,6 +147,9 @@ const emit = defineEmits([
 // 발산역 기준 좌표 [경도, 위도]
 const BALSAN_STATION = [126.8375, 37.5585];
 const DEFAULT_ZOOM = 16;
+const ROUTE_SEARCH_STORAGE_KEY = 'route-search';
+const util = Util.getInstance();
+const router = useRouter();
 const currentLocation = inject('currentLocation', ref(null));
 const locationLoading = ref(false);
 const locationError = ref('');
@@ -163,6 +167,25 @@ const placeCategoryCode = ref('');
 provide('placeCategoryCode', placeCategoryCode);
 const placeCategoryOptions = ref([]);
 provide('placeCategoryOptions', placeCategoryOptions);
+
+// 도착지 지정 시 증가시켜 이미 경로 화면인 경우 저장된 도착지를 다시 읽게 합니다.
+const arrivalVersion = ref(0);
+provide('arrivalVersion', arrivalVersion);
+
+function selectArrival(place) {
+  const coord = util.getPlaceCoordinate(place);
+  if (!coord) return;
+  try {
+    localStorage.setItem(ROUTE_SEARCH_STORAGE_KEY, JSON.stringify({ ...coord, name: util.getPlaceName(place) }));
+  } catch (error) {
+    console.error('도착지 저장 실패:', error);
+    return;
+  }
+  sidePanel.value?.closeDetail();
+  if (route.name === 'MapDirections') arrivalVersion.value++;
+  else router.push('/map/directions');
+}
+provide('selectArrival', selectArrival);
 
 function selectPlaceCategory(code) {
   placeCategoryCode.value = code;

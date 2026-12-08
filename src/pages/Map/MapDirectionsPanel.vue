@@ -108,6 +108,7 @@ import DirectionResult from '@/components/map/directions/DirectionResult.vue';
 const emit = defineEmits(['update-map-markers', 'update-map-route', 'show-detail', 'close-detail']);
 const currentLocation = inject('currentLocation', ref(null));
 const mapInstance = inject('parkingMap', ref(null));
+const arrivalVersion = inject('arrivalVersion', ref(0));
 
 const departure = ref({ lat: null, lng: null, name: null });
 const arrival = ref({ lat: null, lng: null, name: null });
@@ -149,6 +150,12 @@ watch([arrival, radiusMeters], () => {
 watch(radiusMeters, () => fetchListParking());
 
 watch(currentLocation, () => getStoredDepart(), { immediate: true, deep: true });
+
+// 장소 상세 카드에서 도착지를 다시 지정한 경우 저장된 도착지를 읽고 주차장을 다시 조회합니다.
+watch(arrivalVersion, () => {
+  getStoredArrival();
+  fetchListParking();
+});
 
 // ----- 라이프 사이클 ----- //
 onMounted(() => {
