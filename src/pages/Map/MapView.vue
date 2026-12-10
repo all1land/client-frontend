@@ -9,6 +9,7 @@
       ref="sidePanel"
       @fold-change="isSidePanelFolded = $event"
       @cover-change="sheetCover = $event"
+      @detail-close="focusedMarkerId = null"
     >
       <router-view
         @update-map-markers="setMapMarkers"
@@ -374,6 +375,11 @@ watch(() => route.name, (name, previous) => {
   if (previous === 'MapDirections' && name !== 'MapDirections') clearRouteSearch();
 });
 watch([mapInstance, mapMarkers], syncPlaceClusters);
+// 강조(큰 마커)된 장소 자리의 작은 마커는 숨겨 겹쳐 보이지 않게 합니다.
+watch([mapInstance, mapMarkers, focusedMarkerId], () => {
+  const focused = mapMarkers.value.find((marker) => marker.id === focusedMarkerId.value);
+  placeClusters?.setHighlight(focused?.type === 'cus-location-mark' ? focused : null);
+});
 watch([mapInstance, mapMarkers, currentLocation, focusedMarkerId, isGuiding], syncMarkers);
 
 // ----- 라이프 사이클 ----- //

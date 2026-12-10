@@ -9,36 +9,32 @@
         @keydown.space.self.prevent="handleEvent('click')"
     >
 
-        <!-- hover 시 나타나는 도착 버튼 -->
-        <v-chip
-            class="arrive-chip"
-            variant="outlined" density="comfortable" rounded="circle" base-color="#127ab7" color="#127ab7"
-            height="36" width="36"
-            @click.stop="handleEvent('select')"
-        >
-            도착
-        </v-chip>
-
         <!-- 헤더 -->
         <v-row no-gutters class="align-center | header-row">
             <div class="card-title">{{ props.place.title }}</div>
             <div class="ml-2 | category-box">{{ categoryName }}</div>
         </v-row>
         
-        <v-row no-gutters class="pa-0 | mt-3 | mb-3">
-            <v-col cols="12" class="mb-1">
-                <v-row no-gutters class="align-center">
-                    <v-icon color="#6A7282" size="18" class="mr-1">mdi-phone</v-icon>
-                    <span class="description-text">{{ props.place.phone || '-' }}</span>
-                </v-row>
-            </v-col>
+        <!-- 목록에서는 주소만 보여 주고, 전화번호는 상세 화면에서 보여 줍니다. -->
+        <v-row no-gutters class="pa-0 | mt-2 | mb-3">
             <v-col cols="12">
-                <v-row no-gutters class="align-center">
-                    <v-icon color="#6A7282" size="18" class="mr-1">mdi-map-marker-outline</v-icon>
+                <v-row no-gutters class="flex-nowrap | align-start">
+                    <v-icon color="#6A7282" size="18" class="mr-1 | address-icon">mdi-map-marker-outline</v-icon>
                     <span class="description-text">{{ props.place.road_name_address }}</span>
                 </v-row>
             </v-col>
         </v-row>
+
+        <!-- 버튼 줄: 항상 보입니다. (hover로 나타나면 터치 화면에서 두 번 눌러야 해서)
+             출발·전화 등 버튼을 더 넣을 때도 이 줄에 나란히 추가합니다. -->
+        <div class="card-actions">
+            <PlaceActionButton
+                :aria-label="`${props.place.title} 도착지로 설정`"
+                @click="handleEvent('select')"
+            >
+                도착
+            </PlaceActionButton>
+        </div>
 
         <v-row no-gutters class="align-center">
             <v-chip v-if="props.place.category_code === 1" size="small" variant="outlined" class="category-chip" prepend-icon="mdi-coffee">일상/친목</v-chip>
@@ -62,6 +58,7 @@ import { useRouter, useRoute } from "vue-router";
 import { routes } from "@/router"
 
 import * as HttpHandler from '@/common/HttpHandler.js';
+import PlaceActionButton from '@/components/map/place/PlaceActionButton.vue';
 
 
 const props = defineProps({
@@ -158,35 +155,19 @@ function handleEvent(action) {
 }
 
 /* ----- 도착 버튼 ----- */
-.arrive-chip {
-    background-color: #FFFFFF;
-    position: absolute;
-    top: 20%;
-    right: 8px;
-    transform: translateY(-50%); 
-    cursor: pointer;
-    z-index: 2;
-
-    /* 기본은 숨김 */
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.1s ease;
-
-    height: 36px !important;
-    width: 36px !important;
-    align-items: center;
-    justify-content: center;
+.card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 2px;
 }
 
 
-/* 카드 hover */
-.place-card:hover {
-    background-color: #F3F4F6;
-}
-
-.place-card:hover .arrive-chip {
-    opacity: 1;
-    pointer-events: auto;
+/* 카드 hover (마우스가 있는 화면에서만: 터치 화면에서는 누른 뒤에도 회색이 남음) */
+@media (hover: hover) {
+    .place-card:hover {
+        background-color: #F3F4F6;
+    }
 }
 
 .category-chip {
@@ -233,6 +214,12 @@ function handleEvent(action) {
 .description-text {
     font-size: 14px;
     color: #4A5565;
+}
+
+/* 주소가 길어도 아이콘 옆에서 줄바꿈되도록 */
+.address-icon {
+    flex-shrink: 0;
+    margin-top: 1px;
 }
 
 .info-section span {

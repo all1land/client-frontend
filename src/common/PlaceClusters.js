@@ -15,6 +15,8 @@ const MIN_ZOOM = 11;
 const SHOW_ALL_ZOOM = 17;
 // 화면 기준 격자 크기(px). 클수록 마커가 적게 보입니다. 줌 소수점에 따라 실제로는 이 값의 0.7~1.4배로 보입니다.
 const CELL_PX = 80;
+// 큰 마커(강조)와 화면에서 이 거리(px) 안에 있는 작은 마커는 숨깁니다. 같은 건물의 장소처럼 좌표가 겹치면 큰 마커 뒤로 비쳐 보여서.
+const HIDE_NEAR_PX = 8;
 
 const markerStyle = new Style({
   image: new Icon({ src: locationIcon, anchor: [0.5, 1], width: 27 }),
@@ -39,11 +41,18 @@ export function createPlaceMarkers(map) {
   const view = map.getView();
   const source = new VectorSource({ wrapX: false });
   const visible = new Set();
+  let hiddenAt = null; // 큰 마커로 강조 중인 장소의 좌표: 그 자리의 작은 마커가 겹쳐 보이지 않게 숨깁니다.
   const layer = new VectorLayer({
     source,
     zIndex: 90,
-    style: (feature) => (visible.has(feature) ? markerStyle : null),
+    style: (feature, resolution) => (visible.has(feature) && !isUnderHighlight(feature, resolution) ? markerStyle : null),
   });
+
+  function isUnderHighlight(feature, resolution) {
+    if (!hiddenAt) return false;
+    const [x, y] = feature.getGeometry().getCoordinates();
+    return Math.hypot(x - hiddenAt[0], y - hiddenAt[1]) <= HIDE_NEAR_PX * resolution;
+  }
   map.addLayer(layer);
 
   let current = [];
@@ -111,7 +120,15 @@ export function createPlaceMarkers(map) {
     current = [];
   }
 
-  return { layer, setMarkers, destroy };
+  /** 강조 중인 마커({ lat, lng })를 알려 주면 그 자리의 작은 마커를 숨깁니다. null이면 다시 보입니다. */
+  function setHighlight(marker = null) {
+    const next = marker ? fromLonLat([marker.lng, marker.lat], view.getProjection()) : null;
+    if (next?.[0] === hiddenAt?.[0] && next?.[1] === hiddenAt?.[1]) return;
+    hiddenAt = next;
+    layer.changed();
+  }
+
+  return { layer, setMarkers, setHighlight, destroy };
 }
 
 // 기존 import 이름 그대로 교체할 수 있도록 별칭 제공
