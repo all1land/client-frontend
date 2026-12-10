@@ -66,6 +66,7 @@ let resizeObserver = null;
 const snapHeights = computed(() => ({
   collapsed: Math.min(COLLAPSED_HEIGHT, containerHeight.value),
   half: Math.round(containerHeight.value * HALF_RATIO),
+  threeQuarter: Math.round(containerHeight.value * 0.75),
   full: containerHeight.value,
 }));
 const height = computed(() => dragHeight.value ?? snapHeights.value[snap.value]);
@@ -128,11 +129,10 @@ function moveGesture(y, x0 = 0, x1 = 0) {
     if (Math.abs(dy) < DRAG_START) return false;
     if (Math.abs(x1 - x0) > Math.abs(dy)) {
       gesture.mode = "scroll"; // 가로 스크롤
-    } else if (gesture.onHandle || snap.value !== "full") {
-      gesture.mode = "sheet"; // 전체가 아닐 때는 위아래로 밀면 패널이 움직입니다.
+    } else if (gesture.onHandle) {
+      gesture.mode = "sheet";
     } else {
-      // 전체일 때는 내용을 맨 위까지 올린 뒤 아래로 밀 때만 패널을 내립니다.
-      gesture.mode = dy > 0 && (gesture.scroller?.scrollTop ?? 0) <= 0 ? "sheet" : "scroll";
+      gesture.mode = "scroll";
     }
     if (gesture.mode === "sheet") {
       isDragging.value = true;
@@ -149,7 +149,11 @@ function moveGesture(y, x0 = 0, x1 = 0) {
   gesture.lastTime = now;
   const { collapsed, full } = snapHeights.value;
   const min = isDetailOpen.value ? 0 : collapsed;
-  dragHeight.value = Math.min(full, Math.max(min, gesture.startHeight - (y - gesture.startY)));
+
+  dragHeight.value = Math.min(
+    full,
+    Math.max(min, gesture.startHeight - (y - gesture.startY))
+  );
   return true;
 }
 
@@ -161,7 +165,7 @@ function endGesture() {
     if (isDetailOpen.value && projected < heights.half - CLOSE_DETAIL_GAP) {
       closeDetail();
     } else {
-      const candidates = isDetailOpen.value ? ["half", "full"] : ["collapsed", "half", "full"];
+      const candidates = isDetailOpen.value ? ["half", "threeQuarter", "full"] : ["collapsed", "half", "threeQuarter", "full"];
       snap.value = candidates.reduce((best, name) =>
         Math.abs(heights[name] - projected) < Math.abs(heights[best] - projected) ? name : best);
     }
@@ -214,7 +218,10 @@ function onHandleClick() {
     mouseDragged = false;
     return;
   }
-  snap.value = snap.value === "full" ? "half" : "full";
+
+  if (!isDetailOpen.value) {
+    snap.value = snap.value === "full" ? "half" : "full";
+  }
 }
 
 // 검색창에 입력하려고 하면 키보드에 가리지 않도록 패널을 펼칩니다.
@@ -234,7 +241,9 @@ function findScroller(element) {
 }
 
 function setSnap(name) {
-  if (name in snapHeights.value && !isDetailOpen.value) snap.value = name;
+  if (name in snapHeights.value && !isDetailOpen.value) {
+    snap.value = name;
+  }
 }
 
 defineExpose({ openDetail, closeDetail, setSnap });
@@ -294,10 +303,16 @@ defineExpose({ openDetail, closeDetail, setSnap });
   flex: 1 1 0;
   min-height: 0;
 }
-/* 전체가 아닐 때는 목록을 스크롤하지 않고, 위아래로 밀면 패널이 움직입니다. */
-.map-bottom-sheet:not(.full) .sheet-content > :deep(.container-list),
-.map-bottom-sheet:not(.full) .sheet-detail-body {
-  overflow-y: hidden;
+/* 절반 높이에서도 목록 스크롤 허용 */
+.sheet-content > :deep(.container-list) {
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.sheet-detail-body {
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
 }
 /* 핸들이 위 여백 역할을 하므로 검색창 위 여백을 줄입니다. */
 .sheet-content > :deep(.search-box) { padding-top: 4px; }
