@@ -130,6 +130,7 @@ import { onMounted, ref, watch, computed, provide } from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { navigateTo, goBack } from '@/common/RouterUtil.js';
 import SideNavItem from '@/components/common/SideNavItem.vue';
+import { useIsMobile } from '@/common/useIsMobile.js';
 
 // 기본 좌표: 올포랜드 (서울 강서구 마곡중앙8로7길 57, 마곡 아이파크 디어반)
 const DEFAULT_LOCATION = {
@@ -217,8 +218,11 @@ const currentSideNavPath = computed(() => {
   return currentPageCfgOverride.value?.activePath || route.path;
 });
 
+// 모바일 화면은 지도 위 검색바와 길찾기 버튼으로 이동하므로 왼쪽 메뉴를 숨깁니다.
+const isMobile = useIsMobile();
+
 const shouldShowSideNav = computed(() => {
-  return showSideNav.value && !publicPages.includes(route.path) && pageList.value.length > 0;
+  return showSideNav.value && !isMobile.value && !publicPages.includes(route.path) && pageList.value.length > 0;
 });
 
 // 유저 프로필 이미지 URL 계산 (서버 Base URL 환경변수와 결합 필요)

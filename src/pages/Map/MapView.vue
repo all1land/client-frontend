@@ -1,8 +1,15 @@
 <template>
-  <div class="map-view">
+  <div class="map-view" :class="sheetClass" :style="sheetStyle">
 
-    <!-- 안내 중에도 경로를 들고 있는 패널이 사라지지 않도록 v-show로 숨깁니다. -->
-    <MapSidePannel v-show="!isGuiding" ref="sidePanel" @fold-change="isSidePanelFolded = $event">
+    <!-- 안내 중에도 경로를 들고 있는 패널이 사라지지 않도록 v-show로 숨깁니다.
+         모바일 화면에서는 왼쪽 패널 대신 아래에서 올라오는 패널을 씁니다. -->
+    <component
+      :is="isMobile ? MapBottomSheet : MapSidePannel"
+      v-show="!isGuiding"
+      ref="sidePanel"
+      @fold-change="isSidePanelFolded = $event"
+      @cover-change="sheetCover = $event"
+    >
       <router-view
         @update-map-markers="setMapMarkers"
         @update-map-route="setMapRoute"
@@ -19,7 +26,7 @@
           :parking="detail"
         />
       </template>
-    </MapSidePannel>
+    </component>
 
     <v-dialog :model-value="isPlaceCreateOpen" max-width="420" persistent eager aria-labelledby="place-create-title">
       <PlaceCreateDialog
@@ -54,6 +61,28 @@
     />
 
     <div v-show="!isGuiding" class="map-top-controls" :class="{ 'map-top-controls--folded': isSidePanelFolded }">
+      <!-- 모바일: 맨 위에 검색바(MapHomePanel의 검색창이 여기로 옮겨짐)와 길찾기 버튼, 다른 화면에서는 뒤로 가기 -->
+      <div v-show="isSheetMode" class="top-search-row">
+        <button
+          v-if="route.name !== 'MapHome'"
+          type="button"
+          class="top-icon-button"
+          aria-label="지도 홈으로"
+          @click="router.push('/map')"
+        >
+          <v-icon icon="mdi-arrow-left" size="22" />
+        </button>
+        <div v-show="route.name === 'MapHome'" id="map-top-search" class="top-search"></div>
+        <button
+          v-show="route.name === 'MapHome'"
+          type="button"
+          class="top-icon-button top-directions-button"
+          aria-label="길찾기"
+          @click="router.push('/map/directions')"
+        >
+          <v-icon icon="mdi-directions" size="26" />
+        </button>
+      </div>
       <PlaceCategoryFilter
         v-show="route.name === 'MapHome'"
         :model-value="placeCategoryCode"
@@ -61,6 +90,7 @@
         @loaded="placeCategoryOptions = $event"
       />
       <MapTypeControl
+        v-if="!isMobile"
         :current-map-type="currentMapType"
         @change-map-type="changeMapType"
       />
@@ -93,6 +123,15 @@
     <div class="map-bottom-right" :class="{ guiding: isGuiding }" :style="isGuiding ? { bottom: `${guidanceBottom + 2}px` } : null">
 
 
+      <!-- 모바일: 지도 종류는 위쪽 버튼 대신 여기 메뉴로 고릅니다. -->
+      <v-menu v-if="isSheetMode" location="start center" offset="8">
+        <template #activator="{ props: menuProps }">
+          <button v-bind="menuProps" type="button" class="location-button" aria-label="지도 종류">
+            <v-icon icon="mdi-layers-outline" size="20" />
+          </button>
+        </template>
+        <MapTypeControl :current-map-type="currentMapType" @change-map-type="changeMapType" />
+      </v-menu>
       <div v-show="!isGuiding" class="location-control">
         <v-chip class="location-chip" size="small" variant="flat">접속 위치</v-chip>
         <button
@@ -131,7 +170,7 @@
 
 <script setup>
 // ----- 선언부 ----- //
-import { onMounted, onUnmounted, ref, shallowRef, provide, watch, inject, nextTick } from "vue";
+import { computed, onMounted, onUnmounted, ref, shallowRef, provide, watch, inject, nextTick } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { mapMeta, MAP_TYPE } from "@/common/MapMeta.js";
 import Util from "@/common/Util.js";
@@ -139,6 +178,7 @@ import { drawMapMarker, removeMapMarker, clearMapMarkers } from '@/common/MapMar
 import { createPlaceClusters } from '@/common/PlaceClusters.js';
 import { createMapRoute } from '@/common/MapRoute.js';
 import { createMapGuidance } from '@/common/MapGuidance.js';
+import { useIsMobile } from '@/common/useIsMobile.js';
 
 import { fromLonLat, toLonLat, } from "ol/proj";
 import { defaults as defaultControls, Attribution, ScaleLine } from "ol/control";
@@ -149,6 +189,7 @@ import XYZ from "ol/source/XYZ";
 import "ol/ol.css";
 
 import MapSidePannel from "@/components/map/MapSidePannel.vue";
+import MapBottomSheet from "@/components/map/MapBottomSheet.vue";
 import ParkingDetailCard from '@/components/map/parking/ParkingDetailCard.vue';
 import PlaceDetailCard from '@/components/map/place/PlaceDetailCard.vue';
 import PlaceCreateDialog from '@/components/map/place/PlaceCreateDialog.vue';
@@ -260,6 +301,23 @@ function onPlaceCreated(place) {
 
 const sidePanel = ref(null);
 const isSidePanelFolded = ref(false);
+
+// 모바일 화면: 패널이 아래에서 올라오고, 지도 버튼은 패널 위에 붙어 함께 움직입니다.
+const isMobile = useIsMobile();
+const sheetCover = ref(null); // { height, half, dragging }: 패널이 가린 높이
+const isSheetMode = computed(() => isMobile.value && !isGuiding.value);
+const sheetClass = computed(() => isSheetMode.value && {
+  'sheet-mode': true,
+  'sheet-dragging': sheetCover.value?.dragging,
+  'sheet-high': sheetCover.value && sheetCover.value.height > sheetCover.value.half + 8,
+});
+const sheetStyle = computed(() => isSheetMode.value && sheetCover.value
+  ? { '--sheet-cover': `${sheetCover.value.height}px` } : null);
+
+// 패널이 절반까지 올라와 있어도 보이는 부분에 오도록, 지도 중심을 아래로 내립니다.
+function sheetCenterOffset() {
+  return isSheetMode.value ? (sheetCover.value?.half ?? 0) / 2 : 0;
+}
 const route = useRoute();
 
 function onShowDetail(item) {
@@ -306,9 +364,14 @@ const focusedMarkerId = ref(null);
 watch(() => route.path, () => {
   stopGuidance();
   sidePanel.value?.closeDetail();
+  sidePanel.value?.setSnap?.('half');
   isPlaceCreateOpen.value = false;
   isPlacePicking.value = false;
   pickedPlaceLocation.value = null;
+});
+// 길찾기 화면을 나가면 도착지 등 입력값을 비워, 다음에 길찾기를 열 때 지난 도착지가 남지 않게 합니다.
+watch(() => route.name, (name, previous) => {
+  if (previous === 'MapDirections' && name !== 'MapDirections') clearRouteSearch();
 });
 watch([mapInstance, mapMarkers], syncPlaceClusters);
 watch([mapInstance, mapMarkers, currentLocation, focusedMarkerId, isGuiding], syncMarkers);
@@ -316,6 +379,8 @@ watch([mapInstance, mapMarkers, currentLocation, focusedMarkerId, isGuiding], sy
 // ----- 라이프 사이클 ----- //
 onMounted(() => {
   window.addEventListener('keydown', handlePlacePickingKey);
+  // 길찾기 화면이 아닌 곳에서 시작하면 지난번 길찾기 입력값을 비웁니다.
+  if (route.name !== 'MapDirections') clearRouteSearch();
   initMap();
   routeDraw = createMapRoute(map);
   guidance = createMapGuidance(map, baseTileLayer);
@@ -344,6 +409,14 @@ onUnmounted(() => {
 
 // ----- 함수 정의 ----- //
 
+function clearRouteSearch() {
+  try {
+    localStorage.removeItem(ROUTE_SEARCH_STORAGE_KEY);
+  } catch (error) {
+    console.error('길찾기 입력값 초기화 실패:', error);
+  }
+}
+
 // 패널은 API 응답을 전달하고, 경로 레이어의 생성·표시·삭제는 MapView에서 관리합니다.
 function setMapRoute(response = null) {
   pendingRoute = response;
@@ -356,7 +429,11 @@ function setMapRoute(response = null) {
     return;
   }
   try {
-    if (!routeDraw.draw(response)) {
+    // 모바일에서는 경로가 패널에 가리지 않게 절반 높이로 내리고, 그 위쪽에 경로를 맞춥니다.
+    if (isSheetMode.value) sidePanel.value?.setSnap?.('half');
+    const half = sheetCover.value?.half ?? 0;
+    const padding = isSheetMode.value ? [96, 32, half + 32, 32] : undefined;
+    if (!routeDraw.draw(response, { padding })) {
       mapRouteError.value = '표시할 경로 구간이 없습니다.';
       showRouteError.value = true;
     }
@@ -555,14 +632,16 @@ function focusMapLocation(location, markerKind) {
   focusedMarkerId.value = selected?.id ?? null;
 
   const view = map.getView();
+  const zoom = Math.min(view.getMaxZoom(), Math.max(
+    view.getMinZoom(),
+    markerKind === 'location' ? view.getZoom() ?? DEFAULT_ZOOM : DEFAULT_ZOOM,
+    DEFAULT_ZOOM,
+  ));
+  const [x, y] = fromLonLat([lng, lat], view.getProjection());
   view.cancelAnimations();
   view.animate({
-    center: fromLonLat([lng, lat], view.getProjection()),
-    zoom: Math.min(view.getMaxZoom(), Math.max(
-      view.getMinZoom(),
-      markerKind === 'location' ? view.getZoom() ?? DEFAULT_ZOOM : DEFAULT_ZOOM,
-      DEFAULT_ZOOM,
-    )),
+    center: [x, y - sheetCenterOffset() * view.getResolutionForZoom(zoom)],
+    zoom,
     duration: 600,
   });
   return true;
@@ -962,6 +1041,77 @@ function saveMapView() {
 }
 .map-bottom-right :deep(.ol-scale-line-inner) {
   margin: 1px;
+}
+
+/* ===== 모바일: 아래 패널 ===== */
+.sheet-mode .map-top-controls {
+  left: 16px;
+  right: 16px;
+  top: 12px;
+  flex-wrap: wrap;
+  row-gap: 8px;
+}
+.sheet-mode .map-top-controls > * { flex: 1 1 100%; min-width: 0; }
+.top-search-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  pointer-events: none;
+}
+.top-search-row > * { pointer-events: auto; }
+.top-search { flex: 1 1 auto; min-width: 0; }
+/* MapHomePanel의 검색창을 지도 위에 띄웁니다. */
+.top-search :deep(.search-box) { padding: 0; }
+.top-search :deep(.v-field) {
+  border-radius: 12px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+}
+.top-search :deep(.v-field__outline) { --v-field-border-opacity: 0; }
+.top-icon-button {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
+  background: #ffffff;
+  color: #364153;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+}
+.top-directions-button { background: #127ab7; color: #ffffff; }
+.top-icon-button:focus-visible { outline: 2px solid #127ab7; outline-offset: 2px; }
+
+/* 지도 버튼은 패널 바로 위에 붙어 패널과 함께 움직입니다. */
+.sheet-mode .map-bottom-right,
+.sheet-mode .place-add-button {
+  transition: bottom 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s;
+}
+.sheet-mode.sheet-dragging .map-bottom-right,
+.sheet-mode.sheet-dragging .place-add-button { transition: opacity 0.2s; }
+.sheet-mode .map-bottom-right {
+  right: 12px;
+  bottom: calc(var(--sheet-cover, 0px) + 6px);
+}
+.sheet-mode .zoom-box { display: none; } /* 모바일은 두 손가락으로 확대·축소 */
+/* 좁은 화면에서 지도 출처가 잘리지 않도록 작게 쓰고 축척은 숨깁니다. */
+.sheet-mode .scale-box { display: none; }
+.sheet-mode .map-bottom-right :deep(.ol-attribution ul) {
+  color: #6a7282;
+  font-size: 9px;
+}
+.sheet-mode .place-add-button {
+  position: absolute;
+  top: auto;
+  right: 12px;
+  bottom: calc(var(--sheet-cover, 0px) + 116px);
+  transform: none;
+}
+/* 패널을 절반보다 더 올리면 지도 버튼을 숨깁니다. */
+.sheet-mode.sheet-high .map-bottom-right,
+.sheet-mode.sheet-high .place-add-button {
+  opacity: 0;
+  pointer-events: none;
 }
 
 </style>
