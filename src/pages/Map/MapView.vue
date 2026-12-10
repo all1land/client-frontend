@@ -2,7 +2,7 @@
   <div class="map-view">
 
     <!-- 안내 중에도 경로를 들고 있는 패널이 사라지지 않도록 v-show로 숨깁니다. -->
-    <MapSidePannel v-show="!isGuiding" ref="sidePanel">
+    <MapSidePannel v-show="!isGuiding" ref="sidePanel" @fold-change="isSidePanelFolded = $event">
       <router-view
         @update-map-markers="setMapMarkers"
         @update-map-route="setMapRoute"
@@ -53,8 +53,13 @@
       @resize-bottom="setGuidanceBottom"
     />
 
-    <div v-show="!isGuiding" class="map-top-controls">
-      <PlaceCategoryFilter :model-value="placeCategoryCode" @update:model-value="selectPlaceCategory" @loaded="placeCategoryOptions = $event" />
+    <div v-show="!isGuiding" class="map-top-controls" :class="{ 'map-top-controls--folded': isSidePanelFolded }">
+      <PlaceCategoryFilter
+        v-show="route.name === 'MapHome'"
+        :model-value="placeCategoryCode"
+        @update:model-value="selectPlaceCategory"
+        @loaded="placeCategoryOptions = $event"
+      />
       <MapTypeControl
         :current-map-type="currentMapType"
         @change-map-type="changeMapType"
@@ -129,6 +134,7 @@
 import { onMounted, onUnmounted, ref, shallowRef, provide, watch, inject, nextTick } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { mapMeta, MAP_TYPE } from "@/common/MapMeta.js";
+import Util from "@/common/Util.js";
 import { drawMapMarker, removeMapMarker, clearMapMarkers } from '@/common/MapMarker.js';
 import { createPlaceClusters } from '@/common/PlaceClusters.js';
 import { createMapRoute } from '@/common/MapRoute.js';
@@ -160,6 +166,9 @@ const emit = defineEmits([
 // 발산역 기준 좌표 [경도, 위도]
 const BALSAN_STATION = [126.8375, 37.5585];
 const DEFAULT_ZOOM = 16;
+const ROUTE_SEARCH_STORAGE_KEY = 'route-search';
+const util = Util.getInstance();
+const router = useRouter();
 const currentLocation = inject('currentLocation', ref(null));
 const locationLoading = ref(false);
 const locationError = ref('');
@@ -178,9 +187,27 @@ provide('placeCategoryCode', placeCategoryCode);
 const placeCategoryOptions = ref([]);
 provide('placeCategoryOptions', placeCategoryOptions);
 
+// 도착지 지정 시 증가시켜 이미 경로 화면인 경우 저장된 도착지를 다시 읽게 합니다.
+const arrivalVersion = ref(0);
+provide('arrivalVersion', arrivalVersion);
+
+function selectArrival(place) {
+  const coord = util.getPlaceCoordinate(place);
+  if (!coord) return;
+  try {
+    localStorage.setItem(ROUTE_SEARCH_STORAGE_KEY, JSON.stringify({ ...coord, name: util.getPlaceName(place) }));
+  } catch (error) {
+    console.error('도착지 저장 실패:', error);
+    return;
+  }
+  sidePanel.value?.closeDetail();
+  if (route.name === 'MapDirections') arrivalVersion.value++;
+  else router.push('/map/directions');
+}
+provide('selectArrival', selectArrival);
+
 function selectPlaceCategory(code) {
   placeCategoryCode.value = code;
-  if (route.name !== 'MapHome') void router.push({ name: 'MapHome' });
 }
 
 function openPlaceCreate() {
@@ -232,8 +259,8 @@ function onPlaceCreated(place) {
 }
 
 const sidePanel = ref(null);
+const isSidePanelFolded = ref(false);
 const route = useRoute();
-const router = useRouter();
 
 function onShowDetail(item) {
   if (item?.id == null) return;
@@ -726,13 +753,13 @@ function saveMapView() {
   align-items: flex-start;
   gap: 16px;
   pointer-events: none;
+  transition: left 0.3s ease;
 }
 .map-top-controls > * { pointer-events: auto; }
+.map-top-controls--folded { left: 16px; }
+.map-top-controls > :last-child { margin-left: auto; }
 @media (max-width: 760px) {
-  .map-top-controls { left: 316px; gap: 8px; }
-}
-@media (max-width: 540px) {
-  .map-top-controls { left: 16px; }
+  .map-top-controls { gap: 8px; }
 }
 
 .map-bottom-right {

@@ -14,6 +14,15 @@
         <v-row class="justify-start | align-center" no-gutters>
             <div class="title-text">{{ placeDetail.name }}</div>
             <div class="ml-2 | category-text">{{ categoryName }}</div>
+            <v-chip
+                class="arrive-chip ml-auto"
+                variant="outlined" density="comfortable" color="#127ab7" base-color="#127ab7"
+                size="small"
+                :disabled="!canArrive"
+                @click="onArrive"
+            >
+                도착
+            </v-chip>
         </v-row>
 
         <!-- 연락처 / 주소 -->
@@ -52,9 +61,10 @@
 
 <script setup>
 // ----- 선언부 ----- //
-import { computed, ref, watch, onUnmounted, onMounted } from "vue";
+import { computed, ref, watch, onUnmounted, onMounted, inject } from "vue";
 
 import * as HttpHandler from '@/common/HttpHandler.js';
+import Util from '@/common/Util.js';
 
 const props = defineProps({
     place: { 
@@ -63,20 +73,31 @@ const props = defineProps({
     },
 });
 
+const util = Util.getInstance();
+const selectArrival = inject('selectArrival', null);
+
 const placeDetail = ref(null);
 const placeDetailLoading = ref(false);
 const placeDetailError = ref('');
 const placeCategories = ref([]);
+
 const categoryName = computed(() => {
     const code = placeDetail.value?.categoryCode;
     return placeCategories.value.find((item) => item.code === code)?.name || code || '장소';
 });
+
 let detailRequestId = 0;
 let disposed = false;
 
 const hasEntrance = computed(() =>
     placeDetail.value?.entranceLatitude != null && placeDetail.value?.entranceLongitude != null
 );
+
+const canArrive = computed(() => util.getPlaceCoordinate(placeDetail.value) != null);
+
+function onArrive() {
+    if (canArrive.value) selectArrival?.(placeDetail.value);
+}
 
 // ----- 라이프 사이클 ----- //
 onMounted(() => {
@@ -131,7 +152,6 @@ async function fetchGetDetailPlace(placeId) {
         if (!disposed && requestId === detailRequestId) placeDetailLoading.value = false;
     }
 }
-
 </script>
 
 <style scoped>
@@ -157,6 +177,12 @@ async function fetchGetDetailPlace(placeId) {
     font-size: 16px;
     align-items: center;
     text-align: center;
+}
+
+.arrive-chip {
+    flex-shrink: 0;
+    background-color: #FFFFFF;
+    cursor: pointer;
 }
 
 .info-row {

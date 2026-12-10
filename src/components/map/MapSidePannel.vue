@@ -46,13 +46,15 @@
 </template>
 
 <script setup>
-import { ref } from "vue";
+import { ref, watch } from "vue";
 
 const isFolded = ref(false);
 const isDetailOpen = ref(false);
 const detailData = ref(null);
 
-const emit = defineEmits(["detail-open", "detail-close"]);
+const emit = defineEmits(["detail-open", "detail-close", "fold-change"]);
+
+watch(isFolded, (folded) => emit("fold-change", folded), { flush: "sync" });
 
 // ----- 함수 정의 ----- //
 function openDetail(data) {

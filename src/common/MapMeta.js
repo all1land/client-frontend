@@ -1,4 +1,5 @@
 const MAP_META_KEY = '__openlayers_tile_meta_data';
+const VWORLD_API_KEY = import.meta.env.VITE_VWORLD_API_KEY;
 
 export const MAP_TYPE = {
   BASIC: 'basic',
@@ -12,18 +13,18 @@ const DEFAULT_MAP_META = {
   tileSources: {
     basic: {
       type: 'XYZ',
-      url: 'https://tile.openstreetmap.org/{z}/{x}/{y}.png',
-      minZoom: 0,
+      url: `https://api.vworld.kr/req/wmts/1.0.0/${VWORLD_API_KEY}/Base/{z}/{y}/{x}.png`,
+      minZoom: 6,
       maxZoom: 19,
-      attributions: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>',
+      attributions: '© <a href="https://www.vworld.kr/">공간정보 오픈플랫폼 VWorld</a>',
     },
 
     satellite: {
       type: 'XYZ',
-      url: 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}',
-      minZoom: 0,
+      url: `https://api.vworld.kr/req/wmts/1.0.0/${VWORLD_API_KEY}/Satellite/{z}/{y}/{x}.jpeg`,
+      minZoom: 6,
       maxZoom: 19,
-      attributions: 'Tiles © <a href="https://www.esri.com/">Esri</a>',
+      attributions: '© <a href="https://www.vworld.kr/">공간정보 오픈플랫폼 VWorld</a>',
     },
 
     terrain: {
@@ -31,7 +32,7 @@ const DEFAULT_MAP_META = {
       url: 'https://tile.opentopomap.org/{z}/{x}/{y}.png',
       minZoom: 0,
       maxZoom: 17,
-      attributions: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>, SRTM | Map style: <a href="https://opentopomap.org/">OpenTopoMap</a> (CC-BY-SA)',
+      attributions: '© <a href="https://www.vworld.kr/">공간정보 오픈플랫폼 VWorld</a>',
     },
   },
 
@@ -40,11 +41,6 @@ const DEFAULT_MAP_META = {
     zoom: 12,
     minZoom: 0,
     maxZoom: 19,
-    // 현재 화면 범위의 경위도. 지도 크기가 확인되기 전에는 비워 둔다.
-    minLat: null,
-    minLon: null,
-    maxLat: null,
-    maxLon: null,
   },
 
   projection: 'EPSG:3857',
@@ -143,10 +139,6 @@ class MapMeta {
   updateView({
     center,
     zoom,
-    minLat,
-    minLon,
-    maxLat,
-    maxLon,
   }) {
     const current = this.get();
 
@@ -161,11 +153,6 @@ class MapMeta {
         ...(zoom !== undefined && {
           zoom,
         }),
-
-        ...(minLat !== undefined && { minLat }),
-        ...(minLon !== undefined && { minLon }),
-        ...(maxLat !== undefined && { maxLat }),
-        ...(maxLon !== undefined && { maxLon }),
       },
     });
   }

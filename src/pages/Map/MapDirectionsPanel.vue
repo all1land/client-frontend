@@ -114,6 +114,7 @@ const currentLocation = inject('currentLocation', ref(null));
 const mapInstance = inject('parkingMap', ref(null));
 const isGuiding = inject('isGuiding', ref(false));
 const startGuidance = inject('startGuidance', null);
+const arrivalVersion = inject('arrivalVersion', ref(0));
 
 const departure = ref({ lat: null, lng: null, name: null });
 const arrival = ref({ lat: null, lng: null, name: null });
@@ -160,6 +161,12 @@ watch(isGuiding, (guiding) => {
 watch(radiusMeters, () => fetchListParking());
 
 watch(currentLocation, () => getStoredDepart(), { immediate: true, deep: true });
+
+// 장소 상세 카드에서 도착지를 다시 지정한 경우 저장된 도착지를 읽고 주차장을 다시 조회합니다.
+watch(arrivalVersion, () => {
+  getStoredArrival();
+  fetchListParking();
+});
 
 // ----- 라이프 사이클 ----- //
 onMounted(() => {
@@ -275,12 +282,14 @@ function handleEvent(action, payload) {
 
     case 'select':
       if (!payload) break;
+
       parking.value = {
         id: payload.id,
         lat: payload.lat ?? payload.latitude ?? null,
         lng: payload.lng ?? payload.longitude ?? null,
         name: payload.name ?? payload.address ?? '',
       };
+      
       if (payload.id != null) emit('close-detail', payload);
       break;
 
@@ -401,6 +410,7 @@ async function fetchListParking() {
     if (requestId !== parkingRequestId) return;
     console.error('주차장 목록 조회 실패:', error);
     parkingFetchFailed.value = true;
+    
   } finally {
     if (requestId === parkingRequestId) {
       parkingLoading.value = false;
