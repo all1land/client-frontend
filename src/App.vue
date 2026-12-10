@@ -88,6 +88,7 @@
     <v-main>
       <router-view
         @hide-side-appbar="hideSideNav"
+        @show-side-appbar="restoreSideNav"
         @show-left-btn="showLeftNavBtn"
         @set-page-cfg="setCurrentPageCfg"
       ></router-view>
@@ -130,10 +131,10 @@ import { useRouter, useRoute } from "vue-router";
 import { navigateTo, goBack } from '@/common/RouterUtil.js';
 import SideNavItem from '@/components/common/SideNavItem.vue';
 
-// 기본 좌표: 올포랜드 (서울 강서구 마곡, 원그로브 인근)
+// 기본 좌표: 올포랜드 (서울 강서구 마곡중앙8로7길 57, 마곡 아이파크 디어반)
 const DEFAULT_LOCATION = {
-  latitude: 37.5598,
-  longitude: 126.8259,
+  latitude: 37.566473,
+  longitude: 126.839019,
 };
 
 const currentLocation = ref(null);
@@ -293,6 +294,11 @@ function checkLogin() {
 // 하단 앱 바 숨기기
 function hideSideNav() {
   showSideNav.value = false;
+}
+
+// 숨긴 앱 바 다시 표시
+function restoreSideNav() {
+  showSideNav.value = true;
 }
 
 function showLeftNavBtn() {
