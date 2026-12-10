@@ -1,52 +1,92 @@
 <template>
-  <v-row no-gutters class="searchbox-list">
-    <v-col cols="12">
-      <v-text-field
-          v-model="departure.name"
-          prepend-inner-icon="mdi-circle-outline"
-          class="inputbox | search-dpt"
-          variant="outlined" density="compact" rounded="s" bg-color="#ffffff" base-color="#364153" color="#364153"
-          hide-details readonly
-          placeholder="출발지 입력"
-      />
-    </v-col>
-    <v-col cols="12">
-      <v-text-field
-          v-model="parking.name"
-          prepend-inner-icon="mdi-circle-outline"
-          class="inputbox | search-pk"
-          variant="outlined" density="compact" rounded="s" bg-color="#ffffff" base-color="#364153" color="#364153"
-          hide-details
-          placeholder="주차장 선택"
-          @keydown.enter.prevent="handleEvent('select')"
-      />
-    </v-col>
-    <v-col cols="12">
-      <v-text-field
-          v-model="arrival.name"
-          prepend-inner-icon="mdi-circle-outline"
-          class="inputbox | search-arv"
-          variant="outlined" density="compact" rounded="s" bg-color="#ffffff" base-color="#364153" color="#364153"
-          hide-details readonly
-          placeholder="도착지"
-      />
-    </v-col>
-  </v-row>
+  <!-- 출발지 / 주차장 / 도착지 -->
+  <div class="search-box">
+    <v-text-field
+      v-model="departure.name"
+      class="inputbox search-dpt"
+      variant="outlined"
+      density="compact"
+      bg-color="#ffffff"
+      base-color="#364153"
+      color="#364153"
+      hide-details
+      readonly
+      placeholder="출발지 입력"
+    >
+      <template #prepend-inner>
+        <v-icon icon="mdi-circle-outline" size="12" color="#8AB63F" />
+      </template>
+    </v-text-field>
+    <v-text-field
+      v-model="parking.name"
+      class="inputbox search-pk"
+      variant="outlined"
+      density="compact"
+      bg-color="#ffffff"
+      base-color="#364153"
+      color="#364153"
+      hide-details
+      placeholder="주차장 선택"
+      @keydown.enter.prevent="handleEvent('select')"
+    >
+      <template #prepend-inner>
+        <v-icon icon="mdi-circle-outline" size="12" color="#228CCA" />
+      </template>
+    </v-text-field>
+    <v-text-field
+      v-model="arrival.name"
+      class="inputbox search-arv"
+      variant="outlined"
+      density="compact"
+      bg-color="#ffffff"
+      base-color="#364153"
+      color="#364153"
+      hide-details
+      readonly
+      placeholder="도착지"
+    >
+      <template #prepend-inner>
+        <v-icon icon="mdi-circle-outline" size="12" color="#F56652" />
+      </template>
+    </v-text-field>
+  </div>
 
-  <v-row class="pl-3 | pr-3 | mb-3 | justify-space-between | align-center" no-gutters>
-    <v-btn width="88" prepend-icon="mdi-swap-vertical" variant="outlined" color="primary" @click="handleEvent('clear')">다시입력</v-btn>
-    <v-btn width="88" append-icon="mdi-chevron-right" variant="outlined" color="primary" :loading="routesLoading" :disabled="routesLoading" @click="handleEvent('search')">길찾기</v-btn>
-  </v-row>
+  <!-- 액션 -->
+  <div class="action-row">
+    <v-btn
+      class="action-btn action-btn--secondary"
+      variant="outlined"
+      prepend-icon="mdi-refresh"
+      @click="handleEvent('clear')"
+    >
+      다시입력
+    </v-btn>
+    <v-btn
+      class="action-btn"
+      variant="flat"
+      color="#127ab7"
+      append-icon="mdi-chevron-right"
+      :loading="routesLoading"
+      :disabled="routesLoading"
+      @click="handleEvent('search')"
+    >
+      길찾기
+    </v-btn>
+  </div>
 
-  <v-divider class="my-2" />
+  <v-divider />
 
-  <div v-if="routesError" class="route-error" role="alert">{{ routesError }}</div>
-
-  <DirectionResult v-if="routesResponse" :result="routesResponse.data" />
+  <DirectionResult
+    v-if="routesResponse"
+    :result="routesResponse.data"
+    @start-guidance="handleEvent('guide')"
+  />
+  <h2 v-else class="list-header">주차장</h2>
   
-  <v-row v-else class="mb-3" no-gutters>
-    <v-col cols="12" class="list-header">주차장</v-col>
-  </v-row>
+  <div v-if="routesError" class="state-message state-message--error" role="alert">
+    <v-icon icon="mdi-alert-circle-outline" size="18" />
+    <span>{{ routesError }}</span>
+  </div>
 
   <ParkingList
     v-if="!routesResponse"
@@ -72,6 +112,9 @@ import DirectionResult from '@/components/map/directions/DirectionResult.vue';
 const emit = defineEmits(['update-map-markers', 'update-map-route', 'show-detail', 'close-detail']);
 const currentLocation = inject('currentLocation', ref(null));
 const mapInstance = inject('parkingMap', ref(null));
+const isGuiding = inject('isGuiding', ref(false));
+const startGuidance = inject('startGuidance', null);
+const arrivalVersion = inject('arrivalVersion', ref(0));
 
 const departure = ref({ lat: null, lng: null, name: null });
 const arrival = ref({ lat: null, lng: null, name: null });
@@ -81,7 +124,7 @@ const radiusMeters = ref(1000);
 
 const parkingList = ref([]);
 const parkingLoading = ref(false);
-const parkingError = ref('');
+const parkingFetchFailed = ref(false);
 const ParkingErrMsg = ref('');
 
 const recommendedParkingIds = ref([]);
@@ -110,9 +153,20 @@ watch([arrival, radiusMeters], () => {
   radiusDraw?.setCircle(arrival.value, radiusMeters.value);
 }, { deep: true });
 
+// 경로 안내 중에는 검색 반경을 숨깁니다.
+watch(isGuiding, (guiding) => {
+  radiusDraw?.setCircle(guiding ? null : arrival.value, radiusMeters.value);
+});
+
 watch(radiusMeters, () => fetchListParking());
 
 watch(currentLocation, () => getStoredDepart(), { immediate: true, deep: true });
+
+// 장소 상세 카드에서 도착지를 다시 지정한 경우 저장된 도착지를 읽고 주차장을 다시 조회합니다.
+watch(arrivalVersion, () => {
+  getStoredArrival();
+  fetchListParking();
+});
 
 // ----- 라이프 사이클 ----- //
 onMounted(() => {
@@ -164,7 +218,7 @@ watch([departure, arrival, parking, parkingList], () => {
 
 // 주차장 목록 안내 상태 계산
 watch(
-  [arrival, departure, parkingLoading, parkingError, parkingList],
+  [arrival, departure, radiusMeters, parkingLoading, parkingFetchFailed, parkingList],
   () => {
     let msg = '';
     switch (true) {
@@ -174,10 +228,16 @@ watch(
       case !Number.isFinite(departure.value.lat) || !Number.isFinite(departure.value.lng):
         msg = '현재 위치를 알 수 없습니다. 브라우저와 기기의 위치 정보 권한을 허용했는지 확인해주세요.';
         break;
+      case !hasValidArrivalCoordinates():
+        msg = '도착지 좌표를 확인해주세요.';
+        break;
+      case !Number.isFinite(radiusMeters.value) || radiusMeters.value <= 0:
+        msg = '검색 반경을 확인해주세요.';
+        break;
       case parkingLoading.value:
         msg = '주차장을 조회하고 있습니다.';
         break;
-      case Boolean(parkingError.value):
+      case parkingFetchFailed.value:
         msg = '조건에 맞는 주차장을 조회하지 못했습니다. 잠시 후 다시 시도해주세요.';
         break;
       case !parkingList.value.length:
@@ -208,18 +268,28 @@ function handleEvent(action, payload) {
       fetchGetRoutes();
       break;
 
+    case 'guide':
+      startGuidance?.({
+        route: routesResponse.value?.data,
+        parkingName: parking.value.name ?? '',
+        destinationName: arrival.value.name ?? '',
+      });
+      break;
+
     case 'detail':
       if (payload?.id != null) emit('show-detail', payload);
       break;
 
     case 'select':
       if (!payload) break;
+
       parking.value = {
         id: payload.id,
         lat: payload.lat ?? payload.latitude ?? null,
         lng: payload.lng ?? payload.longitude ?? null,
         name: payload.name ?? payload.address ?? '',
       };
+      
       if (payload.id != null) emit('close-detail', payload);
       break;
 
@@ -287,22 +357,22 @@ function updateRouteSearch() {
   }
 }
 
+function hasValidArrivalCoordinates() {
+  const { lat, lng } = arrival.value;
+  return Number.isFinite(lat) && Number.isFinite(lng) &&
+    lat >= -90 && lat <= 90 && lng >= -180 && lng <= 180;
+}
+
 async function fetchListParking() {
   const requestId = ++parkingRequestId;
   const { lat, lng } = arrival.value;
   const radius = radiusMeters.value;
   parkingList.value = [];
-  parkingError.value = '';
+  parkingFetchFailed.value = false;
   parkingLoading.value = false;
   recommendedParkingIds.value = [];
 
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) ||
-      lat < -90 || lat > 90 || lng < -180 || lng > 180) {
-    parkingError.value = '도착지 좌표를 확인해주세요.';
-    return;
-  }
-  if (!Number.isFinite(radius) || radius <= 0) {
-    parkingError.value = '검색 반경을 확인해주세요.';
+  if (!hasValidArrivalCoordinates() || !Number.isFinite(radius) || radius <= 0) {
     return;
   }
 
@@ -338,7 +408,9 @@ async function fetchListParking() {
     }
   } catch (error) {
     if (requestId !== parkingRequestId) return;
-    parkingError.value = error.message || '주차장 목록 조회에 실패했습니다.';
+    console.error('주차장 목록 조회 실패:', error);
+    parkingFetchFailed.value = true;
+    
   } finally {
     if (requestId === parkingRequestId) {
       parkingLoading.value = false;
@@ -433,76 +505,102 @@ async function fetchGetRoutes() {
 </script>
 
 <style scoped>
+/* ----- 입력 ----- */
+.search-box {
+  width: 100%;
+  padding: 24px 12px 8px;
+}
 
+.inputbox {
+  width: 100%;
+}
+
+/* 세 입력창을 하나의 그룹처럼 이어 붙입니다. (v-field 둥근 모서리는 Vuetify가 덮어써서 !important 필요) */
 .inputbox :deep(.v-field) {
-  --field-radius: 0;
   border-radius: 0 !important;
 }
+
+.search-dpt :deep(.v-field) {
+  border-radius: 8px 8px 0 0 !important;
+}
+
+.search-arv :deep(.v-field) {
+  border-radius: 0 0 8px 8px !important;
+}
+
+.search-pk,
+.search-arv {
+  margin-top: -1px; /* 인접한 테두리가 겹쳐 두 줄로 보이지 않게 */
+}
+
 .inputbox :deep(.v-field--focused) {
   position: relative;
   z-index: 1;
 }
 
-.search-dpt :deep(.v-field) {
-  border-radius: 4px 4px 0 0 !important;
-}
-.search-arv :deep(.v-field) {
-  border-radius: 0 0 4px 4px !important;
-}
-
-.search-pk,
-.search-arv {
-  margin-top: -2px;
-}
-
-.search-dpt :deep(.v-field__input) {
-  color: #364153 !important;
-  font-size: 16px !important;
-}
-.search-pk :deep(.v-field__input) {
-  color: #364153 !important;
-  font-size: 16px !important;
-}
-.search-arv :deep(.v-field__input) {
-  color: #364153 !important;
-  font-size: 16px !important;
+.inputbox :deep(.v-field__input) {
+  color: #364153;
+  font-size: 16px; /* 16px 미만이면 iOS에서 입력 시 화면이 확대됨 */
 }
 
 .inputbox :deep(.v-field__input::placeholder) {
-  color: #364153 !important;
-  font-size: 16px !important;
-}
-.inputbox :deep(.v-field__prepend-inner > .v-icon) {
-  font-size: 12px !important;
-  width: 12px !important;
-  height: 12px !important;
+  color: #8B95A1;
   opacity: 1;
 }
-.search-dpt :deep(.v-icon) {
-  color: #8AB63F !important;
-}
-.search-pk :deep(.v-icon) {
-  color: #228CCA !important;
-}
-.search-arv :deep(.v-icon) {
-  color: #F56652 !important;
+
+.inputbox :deep(.v-field__prepend-inner) {
+  opacity: 1;
 }
 
-.searchbox-list {
-  margin: 12px;
-  margin-bottom: 8px;
+/* ----- 액션 ----- */
+.action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 12px 12px;
 }
 
-.list-header {
-  width: 100%;
-  font-size: 18px;
+.action-btn {
+  min-width: 88px;
+  font-size: 14px;
   font-weight: 600;
-  margin: 12px 12px 0px 12px;
+  letter-spacing: 0;
+  text-transform: none;
 }
 
-.route-error {
-  padding: 8px 12px;
-  color: #b3261e;
+.action-btn--secondary.v-btn--variant-outlined {
+  border-color: #dcdfe4;
+  color: #364153;
 }
 
+/* ----- 목록 헤더 ----- */
+.list-header {
+  margin: 0;
+  padding: 12px 12px 8px;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 22px;
+  color: #364153;
+}
+
+/* ----- 상태 메시지 ----- */
+.state-message {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 16px 12px;
+  font-size: 14px;
+  line-height: 20px;
+  color: #8B95A1;
+}
+
+.state-message--error {
+  color: #E7000B;
+}
+
+.state-message .v-icon {
+  flex-shrink: 0;
+  color: inherit;
+}
 </style>

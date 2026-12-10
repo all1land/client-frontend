@@ -1,5 +1,5 @@
 <template>
-  <v-row class="map-hud-position control-box">
+  <div class="control-box" role="group" aria-label="지도 종류">
     <button
       :class="{ active: currentMapType === MAP_TYPE.BASIC }"
       @click="changeMapType(MAP_TYPE.BASIC)"
@@ -20,7 +20,7 @@
     >
       지형
     </button>
-  </v-row>
+  </div>
 </template>
 
 <script setup>
@@ -43,14 +43,9 @@ function changeMapType(type) {
 </script>
 
 <style scoped>
-.map-hud-position {
-  position: absolute;
-  top: 16px;
-  right: 16px;
-}
-
 .control-box {
   display: flex;
+  flex-shrink: 0;
 
   background-color: #ffffff;
 

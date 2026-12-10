@@ -1,7 +1,8 @@
 <template>
   <div class="map-view">
 
-    <MapSidePannel ref="sidePanel">
+    <!-- 안내 중에도 경로를 들고 있는 패널이 사라지지 않도록 v-show로 숨깁니다. -->
+    <MapSidePannel v-show="!isGuiding" ref="sidePanel" @fold-change="isSidePanelFolded = $event">
       <router-view
         @update-map-markers="setMapMarkers"
         @update-map-route="setMapRoute"
@@ -20,12 +21,52 @@
       </template>
     </MapSidePannel>
 
-    <MapTypeControl
-      :current-map-type="currentMapType"
-      @change-map-type="changeMapType"
+    <v-dialog :model-value="isPlaceCreateOpen" max-width="420" persistent eager aria-labelledby="place-create-title">
+      <PlaceCreateDialog
+        v-if="pickedPlaceLocation"
+        :selected-location="pickedPlaceLocation"
+        @reselect="reselectPlaceLocation"
+        @close="closePlaceCreate"
+        @created="onPlaceCreated"
+      />
+    </v-dialog>
+    <div v-if="isPlacePicking" class="place-picking-notice" role="status">
+      <v-icon icon="mdi-map-marker-plus-outline" size="18" color="#127ab7" class="place-picking-notice__icon" />
+      <span class="place-picking-notice__text">지도에서 추가할 장소의 위치를 클릭해 주세요.</span>
+      <button type="button" class="place-picking-notice__cancel" @click="cancelPlacePicking">취소 (Esc)</button>
+    </div>
+    <v-snackbar v-model="showPlaceCreated" :timeout="5000" role="status">
+      <v-icon icon="mdi-check-circle-outline" size="18" color="#4ADE80" class="mr-2" />
+      장소가 등록되었습니다.
+    </v-snackbar>
+
+    <GuidanceHud
+      v-if="isGuiding"
+      :route="guidanceInfo.route"
+      :parking-name="guidanceInfo.parkingName"
+      :destination-name="guidanceInfo.destinationName"
+      :progress="guidanceProgress"
+      :driving="isDriving"
+      @toggle-drive="toggleDrive"
+      @start-walking="startWalkingGuidance"
+      @exit="stopGuidance"
+      @resize-bottom="setGuidanceBottom"
     />
 
-    <div ref="mapElement" class="map"></div>
+    <div v-show="!isGuiding" class="map-top-controls" :class="{ 'map-top-controls--folded': isSidePanelFolded }">
+      <PlaceCategoryFilter
+        v-show="route.name === 'MapHome'"
+        :model-value="placeCategoryCode"
+        @update:model-value="selectPlaceCategory"
+        @loaded="placeCategoryOptions = $event"
+      />
+      <MapTypeControl
+        :current-map-type="currentMapType"
+        @change-map-type="changeMapType"
+      />
+    </div>
+
+    <div ref="mapElement" class="map" :class="{ 'place-picking': isPlacePicking, guiding: isGuiding }"></div>
     <v-snackbar v-model="showLocationError" :timeout="6000" role="alert">
       {{ locationError }}
     </v-snackbar>
@@ -33,9 +74,26 @@
       {{ mapRouteError }}
     </v-snackbar>
 
-    <div class="map-bottom-right">
+    <button
+      v-show="!isGuiding"
+      ref="placeCreateButton"
+      type="button"
+      class="place-add-button"
+      :class="{ 'place-add-button--active': isPlacePicking }"
+      :disabled="isPlaceCreateOpen"
+      :aria-expanded="isPlaceCreateOpen"
+      :aria-pressed="isPlacePicking"
+      :aria-label="isPlacePicking ? '위치 선택 취소' : '장소 추가'"
+      :title="isPlacePicking ? '위치 선택 취소' : '장소 추가'"
+      @click="openPlaceCreate"
+    >
+      <v-icon :icon="isPlacePicking ? 'mdi-close' : 'mdi-map-marker-plus-outline'" size="20" />
+    </button>
 
-      <div class="location-control">
+    <div class="map-bottom-right" :class="{ guiding: isGuiding }" :style="isGuiding ? { bottom: `${guidanceBottom + 2}px` } : null">
+
+
+      <div v-show="!isGuiding" class="location-control">
         <v-chip class="location-chip" size="small" variant="flat">접속 위치</v-chip>
         <button
           type="button"
@@ -49,7 +107,7 @@
           <v-icon v-else icon="mdi-crosshairs-gps" size="20" />
         </button>
       </div>
-      <div class="zoom-box">
+      <div v-show="!isGuiding" class="zoom-box">
         <button type="button" @click="zoomBy(1)">+</button>
         <input
           class="zoom-slider"
@@ -64,7 +122,7 @@
 
       <div class="bottom-row">
         <div ref="attributionElement" class="attribution-box"></div>
-        <div ref="scaleElement" class="scale-box"></div>
+        <div v-show="!isGuiding" ref="scaleElement" class="scale-box"></div>
       </div>
 
     </div>
@@ -73,15 +131,18 @@
 
 <script setup>
 // ----- 선언부 ----- //
-import { onMounted, onUnmounted, ref, shallowRef, provide, watch, inject } from "vue";
-import { useRoute } from "vue-router";
+import { onMounted, onUnmounted, ref, shallowRef, provide, watch, inject, nextTick } from "vue";
+import { useRoute, useRouter } from "vue-router";
 import { mapMeta, MAP_TYPE } from "@/common/MapMeta.js";
-import { drawMapMarker, clearMapMarkers } from '@/common/MapMarker.js';
+import Util from "@/common/Util.js";
+import { drawMapMarker, removeMapMarker, clearMapMarkers } from '@/common/MapMarker.js';
+import { createPlaceClusters } from '@/common/PlaceClusters.js';
 import { createMapRoute } from '@/common/MapRoute.js';
+import { createMapGuidance } from '@/common/MapGuidance.js';
 
 import { fromLonLat, toLonLat, } from "ol/proj";
 import { defaults as defaultControls, Attribution, ScaleLine } from "ol/control";
-import Map from "ol/Map";
+import OpenLayersMap from "ol/Map";
 import View from "ol/View";
 import TileLayer from "ol/layer/Tile";
 import XYZ from "ol/source/XYZ";
@@ -90,23 +151,115 @@ import "ol/ol.css";
 import MapSidePannel from "@/components/map/MapSidePannel.vue";
 import ParkingDetailCard from '@/components/map/parking/ParkingDetailCard.vue';
 import PlaceDetailCard from '@/components/map/place/PlaceDetailCard.vue';
+import PlaceCreateDialog from '@/components/map/place/PlaceCreateDialog.vue';
 import MapTypeControl from "@/components/map/hud/MapTypeControl.vue";
+import GuidanceHud from "@/components/map/guidance/GuidanceHud.vue";
+import PlaceCategoryFilter from "@/components/map/hud/PlaceCategoryFilter.vue";
 
 const emit = defineEmits([
   "show-right-btn",
+  "hide-side-appbar",
+  "show-side-appbar",
 ]);
 
 
 // 발산역 기준 좌표 [경도, 위도]
 const BALSAN_STATION = [126.8375, 37.5585];
 const DEFAULT_ZOOM = 16;
+const ROUTE_SEARCH_STORAGE_KEY = 'route-search';
+const util = Util.getInstance();
+const router = useRouter();
 const currentLocation = inject('currentLocation', ref(null));
 const locationLoading = ref(false);
 const locationError = ref('');
 const showLocationError = ref(false);
 let locationRequestId = 0;
 
+const isPlaceCreateOpen = ref(false);
+const isPlacePicking = ref(false);
+const pickedPlaceLocation = ref(null);
+const placeCreateButton = ref(null);
+const showPlaceCreated = ref(false);
+const placeListVersion = ref(0);
+provide('placeListVersion', placeListVersion);
+const placeCategoryCode = ref('');
+provide('placeCategoryCode', placeCategoryCode);
+const placeCategoryOptions = ref([]);
+provide('placeCategoryOptions', placeCategoryOptions);
+
+// 도착지 지정 시 증가시켜 이미 경로 화면인 경우 저장된 도착지를 다시 읽게 합니다.
+const arrivalVersion = ref(0);
+provide('arrivalVersion', arrivalVersion);
+
+function selectArrival(place) {
+  const coord = util.getPlaceCoordinate(place);
+  if (!coord) return;
+  try {
+    localStorage.setItem(ROUTE_SEARCH_STORAGE_KEY, JSON.stringify({ ...coord, name: util.getPlaceName(place) }));
+  } catch (error) {
+    console.error('도착지 저장 실패:', error);
+    return;
+  }
+  sidePanel.value?.closeDetail();
+  if (route.name === 'MapDirections') arrivalVersion.value++;
+  else router.push('/map/directions');
+}
+provide('selectArrival', selectArrival);
+
+function selectPlaceCategory(code) {
+  placeCategoryCode.value = code;
+}
+
+function openPlaceCreate() {
+  if (isPlacePicking.value) {
+    cancelPlacePicking();
+    return;
+  }
+  sidePanel.value?.closeDetail();
+  isPlacePicking.value = true;
+}
+
+function reselectPlaceLocation() {
+  isPlaceCreateOpen.value = false;
+  isPlacePicking.value = true;
+}
+
+function cancelPlacePicking() {
+  isPlacePicking.value = false;
+  isPlaceCreateOpen.value = pickedPlaceLocation.value != null;
+  if (!isPlaceCreateOpen.value) nextTick(() => placeCreateButton.value?.focus());
+}
+
+function handlePlacePickingKey(event) {
+  if (event.key === 'Escape' && isPlacePicking.value) {
+    event.preventDefault();
+    cancelPlacePicking();
+  }
+}
+
+async function closePlaceCreate() {
+  isPlaceCreateOpen.value = false;
+  isPlacePicking.value = false;
+  pickedPlaceLocation.value = null;
+  await nextTick();
+  placeCreateButton.value?.focus();
+}
+
+function onPlaceCreated(place) {
+  void closePlaceCreate();
+  showPlaceCreated.value = true;
+  placeListVersion.value++;
+  setMapMarkers([
+    ...mapMarkers.value,
+    { id: `location-${place.poiId}`, lat: place.latitude, lng: place.longitude,
+      type: 'cus-location-mark', data: { ...place, id: place.poiId } },
+  ]);
+  focusMapLocation({ ...place, id: place.poiId }, 'location');
+  onShowDetail({ id: place.poiId, kind: 'place' });
+}
+
 const sidePanel = ref(null);
+const isSidePanelFolded = ref(false);
 const route = useRoute();
 
 function onShowDetail(item) {
@@ -124,8 +277,10 @@ const currentMapType = ref(MAP_TYPE.BASIC);
 
 let map = null;
 let baseTileLayer = null;
+let placeClusters = null;
 let routeDraw = null;
 let pendingRoute = null;
+let guidance = null;
 const mapRouteError = ref('');
 const showRouteError = ref(false);
 
@@ -134,29 +289,54 @@ const mapInstance = shallowRef(null);
 provide('parkingMap', mapInstance);
 provide('focusMapLocation', focusMapLocation);
 
-const mapMarkers = ref([]);
+// 경로 안내 모드
+const isGuiding = ref(false);
+const guidanceInfo = shallowRef(null);
+const guidanceBottom = ref(0);
+// 모의 주행: 이동 중인지와 남은 거리·시간(출발 전에는 null)
+const isDriving = ref(false);
+const guidanceProgress = shallowRef(null);
+provide('isGuiding', isGuiding);
+provide('startGuidance', startGuidance);
+
+const mapMarkers = shallowRef([]);
+let drawnMarkers = new Map();
 const focusedMarkerId = ref(null);
 
-watch(() => route.path, () => sidePanel.value?.closeDetail());
-watch(mapInstance, () => drawMarkers());
-watch([mapMarkers, currentLocation, focusedMarkerId], () => drawMarkers(), { deep: true });
+watch(() => route.path, () => {
+  stopGuidance();
+  sidePanel.value?.closeDetail();
+  isPlaceCreateOpen.value = false;
+  isPlacePicking.value = false;
+  pickedPlaceLocation.value = null;
+});
+watch([mapInstance, mapMarkers], syncPlaceClusters);
+watch([mapInstance, mapMarkers, currentLocation, focusedMarkerId, isGuiding], syncMarkers);
 
 // ----- 라이프 사이클 ----- //
 onMounted(() => {
+  window.addEventListener('keydown', handlePlacePickingKey);
   initMap();
   routeDraw = createMapRoute(map);
+  guidance = createMapGuidance(map, baseTileLayer);
   if (pendingRoute) setMapRoute(pendingRoute);
   mapInstance.value = map;
 });
 
 onUnmounted(() => {
+  window.removeEventListener('keydown', handlePlacePickingKey);
   locationRequestId++;
+  guidance?.destroy();
+  guidance = null;
   routeDraw?.destroy();
   routeDraw = null;
+  placeClusters?.destroy();
+  placeClusters = null;
   pendingRoute = null;
   mapInstance.value = null;
   if (map) {
     clearMapMarkers(map);
+    drawnMarkers.clear();
     map.setTarget(undefined);
     map = null;
   }
@@ -171,6 +351,7 @@ function setMapRoute(response = null) {
   showRouteError.value = false;
   if (!routeDraw) return;
   if (!response) {
+    stopGuidance();
     routeDraw.clear();
     return;
   }
@@ -187,28 +368,119 @@ function setMapRoute(response = null) {
   }
 }
 
+// 경로 안내 모드로 전환: 패널과 지도 버튼을 숨기고 지도를 안내 시점으로 바꿉니다.
+async function startGuidance({ route: routeData, parkingName, destinationName }) {
+  if (!guidance || !routeData || isGuiding.value) return;
+  guidanceInfo.value = { route: routeData, parkingName, destinationName };
+  guidanceProgress.value = null;
+  isGuiding.value = true;
+  sidePanel.value?.closeDetail();
+  emit('hide-side-appbar');
+  await nextTick(); // 하단 패널 높이를 잰 뒤 차량 위치를 정합니다.
+  if (!isGuiding.value) return;
+  try {
+    guidance.start(routeData, updateGuidanceProgress);
+  } catch (error) {
+    stopGuidance();
+    mapRouteError.value = error.message || '경로 안내를 시작하지 못했습니다.';
+    showRouteError.value = true;
+  }
+}
+
+function stopGuidance() {
+  if (!isGuiding.value) return;
+  isGuiding.value = false;
+  isDriving.value = false;
+  guidance?.stop();
+  emit('show-side-appbar');
+  if (pendingRoute) setMapRoute(pendingRoute); // 전체 경로가 보이는 화면으로 되돌립니다.
+}
+
+// 모의 주행의 이동 / 정지
+function toggleDrive() {
+  isDriving.value = !isDriving.value;
+  if (isDriving.value) guidance?.drive();
+  else guidance?.pause();
+}
+
+// 주차장에 도착한 뒤 도보 안내로 전환합니다.
+function startWalkingGuidance() {
+  isDriving.value = false;
+  try {
+    guidance?.startWalking();
+  } catch (error) {
+    mapRouteError.value = error.message || '도보 안내를 시작하지 못했습니다.';
+    showRouteError.value = true;
+  }
+}
+
+function updateGuidanceProgress(progress) {
+  guidanceProgress.value = progress;
+  if (progress.arrived) isDriving.value = false;
+}
+
+function setGuidanceBottom(height) {
+  guidanceBottom.value = height;
+  guidance?.setBottomInset(height);
+}
+
 function setMapMarkers(markers = []) {
   mapMarkers.value = markers;
   if (!markers.some((marker) => marker.id === focusedMarkerId.value)) focusedMarkerId.value = null;
 }
 
-function drawMarkers() {
+function syncPlaceClusters() {
+  placeClusters?.setMarkers(mapMarkers.value.filter((marker) =>
+    marker.type === 'cus-location-mark' && isValidMarkerCoordinate(marker.lat, marker.lng),
+  ));
+}
+
+function syncMarkers() {
   if (!map) return;
-  clearMapMarkers(map);
+  const next = new Map();
+
   for (const marker of mapMarkers.value) {
-    if (!Number.isFinite(marker.lat) || !Number.isFinite(marker.lng) ||
-        marker.lat < -90 || marker.lat > 90 || marker.lng < -180 || marker.lng > 180) continue;
+    if (!isValidMarkerCoordinate(marker.lat, marker.lng)) continue;
+    // 안내 중에는 선택한 주차장과 도착지만 표시합니다.
+    if (isGuiding.value && marker.id !== 'parking' && marker.id !== 'arrival') continue;
+    if (marker.type === 'cus-location-mark' && marker.id !== focusedMarkerId.value) continue;
     const type = marker.id === focusedMarkerId.value
       ? marker.type.replace(/-mark$/, '-spotlight')
       : marker.type;
-    drawMapMarker(map, { ...marker, type });
+    next.set(marker.id, type === marker.type ? marker : { ...marker, type });
   }
+
   const location = currentLocation.value;
-  if (Number.isFinite(location?.latitude) && Number.isFinite(location?.longitude) &&
-      Math.abs(location.latitude) <= 90 && Math.abs(location.longitude) <= 180) {
-    drawMapMarker(map, { id: 'current-location', lat: location.latitude, lng: location.longitude,
-      type: 'cus-me-mark', data: location });
+  if (!isGuiding.value && isValidMarkerCoordinate(location?.latitude, location?.longitude)) {
+    next.set('current-location', {
+      id: 'current-location', lat: location.latitude, lng: location.longitude,
+      type: 'cus-me-mark', data: location,
+    });
   }
+
+  for (const id of drawnMarkers.keys()) {
+    if (!next.has(id)) removeMapMarker(map, id);
+  }
+  for (const [id, marker] of next) {
+    if (!isSameMarker(drawnMarkers.get(id), marker)) drawMapMarker(map, marker);
+  }
+  drawnMarkers = next;
+}
+
+function isValidMarkerCoordinate(lat, lng) {
+  return Number.isFinite(lat) && Number.isFinite(lng) &&
+    Math.abs(lat) <= 90 && Math.abs(lng) <= 180;
+}
+
+function isSameMarker(previous, marker) {
+  if (!previous || previous.lat !== marker.lat || previous.lng !== marker.lng ||
+      previous.type !== marker.type) return false;
+
+  if (marker.type.startsWith('cus-location-')) {
+    return previous.data?.id === marker.data?.id &&
+      previous.data?.categoryCode === marker.data?.categoryCode;
+  }
+  return previous.data === marker.data;
 }
 
 function initMap() {
@@ -225,7 +497,7 @@ function initMap() {
     source: createTileSource(tileSource),
   });
 
-  map = new Map({
+  map = new OpenLayersMap({
     target: mapElement.value,
 
     layers: [
@@ -247,6 +519,8 @@ function initMap() {
       maxZoom: meta.view?.maxZoom ?? 19,
     }),
   });
+
+  placeClusters = createPlaceClusters(map);
 
   const view = map.getView();
   minZoom.value = view.getMinZoom();
@@ -284,19 +558,63 @@ function focusMapLocation(location, markerKind) {
   view.cancelAnimations();
   view.animate({
     center: fromLonLat([lng, lat], view.getProjection()),
-    zoom: Math.min(view.getMaxZoom(), Math.max(view.getMinZoom(), DEFAULT_ZOOM)),
+    zoom: Math.min(view.getMaxZoom(), Math.max(
+      view.getMinZoom(),
+      markerKind === 'location' ? view.getZoom() ?? DEFAULT_ZOOM : DEFAULT_ZOOM,
+      DEFAULT_ZOOM,
+    )),
     duration: 600,
   });
   return true;
 }
 
 function handleMarkerClick(event) {
-  const feature = map.forEachFeatureAtPixel(event.pixel, (item) => {
-    if (/^cus-(location|parking)-(mark|spotlight)$/.test(item.get('type'))) return item;
+  if (isPlacePicking.value) {
+    const [lng, lat] = toLonLat(event.coordinate, map.getView().getProjection());
+    if (!isValidMarkerCoordinate(lat, lng)) return;
+    pickedPlaceLocation.value = { lat, lng };
+    isPlacePicking.value = false;
+    isPlaceCreateOpen.value = true;
+    return;
+  }
+  if (isPlaceCreateOpen.value || isGuiding.value) return;
+  const feature = map.forEachFeatureAtPixel(event.pixel, (item, layer) => {
+    if (layer === placeClusters?.layer ||
+        /^cus-(location|parking)-(mark|spotlight)$/.test(item.get('type'))) return item;
   }, { hitTolerance: 5 });
   if (!feature) return;
-  const kind = feature.get('type').startsWith('cus-location-') ? 'location' : 'parking';
-  focusMapLocation(feature.get('data'), kind);
+
+  const members = feature.get('features');
+  if (members?.length) {
+    const view = map.getView();
+    const zoom = view.getZoom() ?? DEFAULT_ZOOM;
+    if (members.length > 1 && zoom < view.getMaxZoom() - 0.01) {
+      focusedMarkerId.value = null;
+      view.cancelAnimations();
+      view.animate({
+        center: feature.getGeometry().getCoordinates(),
+        zoom: Math.min(view.getMaxZoom(), zoom + 2),
+        duration: 300,
+      });
+      return;
+    }
+
+    // Overlapping points may still share a cluster at the maximum zoom.
+    const representative = members.reduce((first, member) =>
+      member.get('marker').id < first.get('marker').id ? member : first,
+    ).get('marker');
+    openPlaceMarker(representative.data);
+    return;
+  }
+
+  const data = feature.get('data');
+  if (feature.get('type').startsWith('cus-location-')) openPlaceMarker(data);
+  else focusMapLocation(data, 'parking');
+}
+
+function openPlaceMarker(data) {
+  focusMapLocation(data, 'location');
+  onShowDetail({ id: data?.id, kind: 'place' });
 }
 
 function locateCurrentPosition() {
@@ -378,7 +696,7 @@ function changeMapType(type) {
 }
 
 function saveMapView() {
-  if (!map) {
+  if (!map || isGuiding.value) {
     return;
   }
 
@@ -425,6 +743,25 @@ function saveMapView() {
   height: 100%;
 }
 
+.map-top-controls {
+  position: absolute;
+  top: 16px;
+  left: 316px;
+  right: 16px;
+  z-index: 10;
+  display: flex;
+  align-items: flex-start;
+  gap: 16px;
+  pointer-events: none;
+  transition: left 0.3s ease;
+}
+.map-top-controls > * { pointer-events: auto; }
+.map-top-controls--folded { left: 16px; }
+.map-top-controls > :last-child { margin-left: auto; }
+@media (max-width: 760px) {
+  .map-top-controls { gap: 8px; }
+}
+
 .map-bottom-right {
   position: absolute;
   right: 16px;
@@ -435,6 +772,80 @@ function saveMapView() {
   align-items: flex-end;
   gap: 8px;
 }
+
+.map.place-picking,
+.map.place-picking :deep(.ol-viewport) { cursor: crosshair; }
+
+/* 안내 중에는 지도가 항상 회전해 있으므로 북쪽 되돌리기 버튼을 숨깁니다. */
+.map.guiding :deep(.ol-rotate) { display: none; }
+
+.place-picking-notice {
+  position: absolute;
+  top: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1100;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 32px);
+  padding: 10px 12px;
+  border: 1px solid #dcdfe4;
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
+  color: #364153;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.place-picking-notice__icon { flex-shrink: 0; }
+
+.place-picking-notice__cancel {
+  flex-shrink: 0;
+  margin-left: 4px;
+  padding: 4px 10px;
+  border: 1px solid #dcdfe4;
+  border-radius: 6px;
+  color: #127ab7;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.place-picking-notice__cancel:hover { background: #f0f7fc; }
+.place-picking-notice__cancel:focus-visible { outline: 2px solid #127ab7; outline-offset: 2px; }
+
+.place-add-button {
+  position: fixed;
+  top: 50%;
+  right: 16px;
+  z-index: 10;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 36px;
+  height: 36px;
+  padding: 0;
+  border: 1px solid #dcdfe4;
+  border-radius: 6px;
+  background: #fff;
+  color: #4b5565;
+  cursor: pointer;
+}
+
+.place-add-button:hover { background: #f0f7fc; }
+.place-add-button:focus-visible { outline: 2px solid #127ab7; outline-offset: 2px; }
+.place-add-button:disabled { opacity: 0.6; cursor: default; }
+
+/* 위치 선택 중 */
+.place-add-button--active {
+  border-color: #127ab7;
+  background: #127ab7;
+  color: #fff;
+}
+.place-add-button--active:hover { background: #0f6aa0; }
 
 .location-control {
   position: relative;
@@ -535,6 +946,12 @@ function saveMapView() {
   background: transparent;
   white-space: nowrap;
   text-shadow: 0 0 2px #fff, 0 0 2px #fff;
+}
+/* 안내 중에는 지도 출처 표기를 작게 */
+.map-bottom-right.guiding { right: 4px; }
+.map-bottom-right.guiding :deep(.ol-attribution ul) {
+  color: #6a7282;
+  font-size: 8px;
 }
 .map-bottom-right :deep(.ol-scale-line) {
   border-radius: 4px;

@@ -1,246 +1,425 @@
 <template>
-  <v-row no-gutters class="searchbox-list">
+  <!-- 검색 -->
+  <div class="search-box">
     <v-combobox
       v-model="keyword"
       v-model:search="searchText"
+      :items="searchSuggestions"
+      item-title="keyword"
+      item-value="keyword"
+      :return-object="false"
+      no-filter
       prepend-inner-icon="mdi-magnify"
       class="inputbox"
-      variant="outlined" density="compact" rounded="m"
-      bg-color="#ffffff" base-color="#8AB63F" color="#8AB63F"
+      variant="outlined" density="compact" rounded="lg"
+      bg-color="#ffffff" base-color="#364153" color="#127ab7"
       hide-details clearable
-      placeholder="장소 검색"
-      @keydown.enter.prevent="handleEvent('search')"
+      :placeholder="selectedCategoryName ? `${selectedCategoryName} 내 장소 검색` : '장소 검색'"
+      @keydown.enter.prevent="searchPlaces()"
+      @click:clear="searchPlaces('')"
+    >
+      <template #prepend-item>
+        <div v-if="searchHistoryItems.length" class="history-header">
+          <span class="history-title">최근 검색</span>
+          <button
+            type="button"
+            class="history-clear"
+            aria-label="최근 검색 기록 전체 삭제"
+            @mousedown.prevent
+            @click.stop="clearSearchHistory"
+          >
+            전체 삭제
+          </button>
+        </div>
+      </template>
+      <template #item="{ item, props: itemProps }">
+        <v-list-item
+          v-bind="itemProps"
+          class="history-item"
+          density="compact"
+          :prepend-icon="item.raw.categoryCode ? 'mdi-shape-outline' : 'mdi-history'"
+          role="option"
+          @click="selectSearchSuggestion(item.raw)"
+        >
+          <template #append>
+            <span v-if="item.raw.categoryCode" class="category-suggestion-label">카테고리</span>
+            <button v-else
+              type="button"
+              class="history-remove"
+              :aria-label="`${item.raw.keyword} 검색 기록 삭제`"
+              @mousedown.prevent
+              @click.stop="removeSearchHistory(item.raw)"
+            >
+              <v-icon icon="mdi-close" size="16" />
+            </button>
+          </template>
+        </v-list-item>
+      </template>
+    </v-combobox>
+  </div>
+
+  <!-- 목록 헤더 -->
+  <div class="list-header-row">
+    <h2 class="list-header">{{ searched || placeCategoryCode ? '검색 결과' : '주변' }}</h2>
+    <span v-if="placeCategoryCode" class="active-filter-chip">
+      <span class="active-filter-name">{{ activeCategoryLabel }}</span>
+      <button
+        type="button"
+        class="active-filter-remove"
+        :aria-label="`${activeCategoryLabel} 카테고리 필터 해제`"
+        @click="clearCategoryFilter"
+      >
+        <v-icon icon="mdi-close" size="12" />
+      </button>
+    </span>
+  </div>
+
+  <!-- 목록 -->
+  <div ref="resultList" class="container-list" :aria-busy="loading">
+    <PlaceCard
+      v-for="place in places"
+      :key="place.id"
+      :place="place"
+      @select="selectDestination"
+      @click="showDetail"
     />
-  </v-row>
 
-  <v-row class="mb-3" no-gutters>
-    <v-col cols="12" class="list-header">{{ searched ? '검색 결과' : '주변' }}</v-col>
-  </v-row>
+    <div v-if="errorMessage" class="state-message state-message--error" role="alert">
+      <v-icon icon="mdi-alert-circle-outline" size="18" />
+      <span>{{ errorMessage }}</span>
+    </div>
+    <div v-else-if="!loading && !places.length" class="state-message">
+      <v-icon icon="mdi-map-search-outline" size="18" />
+      <span>현재 지도 영역에 검색 결과가 없습니다.</span>
+    </div>
+  </div>
 
-  <v-row no-gutters class="container-list">  
-    <v-col v-for="place in places" :key="place.id" cols="12">
-      <PlaceCard
-        :place="place"
-        @select="handleEvent('select', $event)"
-        @click="handleEvent('detail', $event)"
-      />
-    </v-col>
-    <v-col v-if="(searched || fetchFailed) && !places.length" class="pa-3" cols="12">
-      현재 지도 영역에 검색 결과가 없습니다.
-    </v-col>
-  </v-row>
+  <!-- 페이지네이션 -->
+  <div v-if="pageCount > 1" class="place-pagination">
+    <v-pagination
+      :model-value="pageIndex"
+      :length="pageCount"
+      :total-visible="7"
+      :disabled="loading"
+      size="small"
+      density="compact"
+      aria-label="장소 검색 결과 페이지"
+      @update:model-value="loadPlaces"
+    />
+  </div>
 </template>
 
 <script setup>
-// ----- 선언부 ----- //
-import { onMounted, onUnmounted, ref, computed, watch, inject } from "vue";
-import { toLonLat, transformExtent } from "ol/proj";
-import { useRouter, useRoute } from "vue-router";
-import { routes } from "@/router"
-
+import { computed, onMounted, onUnmounted, ref, watch, inject } from 'vue';
+import { toLonLat, transformExtent } from 'ol/proj';
+import { useRouter } from 'vue-router';
 import * as HttpHandler from '@/common/HttpHandler.js';
 import { searchHistory } from '@/common/MapHistory.js';
-import { createPlaceViewportCache } from '@/common/PlaceViewportCache.js';
 import Util from '@/common/Util.js';
 import PlaceCard from '@/components/map/place/PlaceCard.vue';
 
-const emit = defineEmits(['update-map-markers', 'show-detail', 'close-detail']);
+// ----- 상수 ----- //
+const PAGE_SIZE = 10;
+const DEFAULT_PAGE_LIMIT = 10;
+const CLOSE_VIEW_ZOOM = 18;
+const VIEWPORT_DEBOUNCE_MS = 300;
+const ROUTE_SEARCH_STORAGE_KEY = 'route-search';
+const MARKER_TYPE = 'cus-location-mark';
+const BOUNDS_KEYS = ['minLon', 'minLat', 'maxLon', 'maxLat'];
 
+const MESSAGES = {
+  loadFailed: '장소 검색 결과를 불러오지 못했습니다.',
+  noCoordinate: '선택한 장소에 좌표가 없습니다.',
+  saveFailed: '목적지를 저장하지 못했습니다. 브라우저 설정을 확인해 주세요.',
+};
+
+// ----- 선언부 ----- //
+const emit = defineEmits(['update-map-markers', 'show-detail', 'close-detail']);
 const router = useRouter();
 const util = Util.getInstance();
+const mapInstance = inject('parkingMap', ref(null));
+const placeListVersion = inject('placeListVersion', ref(0));
+const placeCategoryCode = inject('placeCategoryCode', ref(''));
+const placeCategoryOptions = inject('placeCategoryOptions', ref([]));
+const selectedCategoryName = computed(() =>
+  placeCategoryOptions.value.find((item) => item.code === placeCategoryCode.value)?.name ?? '',
+);
 
+const activeCategoryLabel = computed(() => selectedCategoryName.value || placeCategoryCode.value);
+
+// 화면 상태
 const keyword = ref(null);
 const searchText = ref('');
-const historyItems = ref([]);
+const searchHistoryItems = ref([]);
+const searchSuggestions = computed(() => {
+  const query = String(searchText.value ?? '').trim().toLocaleLowerCase();
+  const categoryItems = (query ? placeCategoryOptions.value : [])
+    .filter((item) => item.name.toLocaleLowerCase().includes(query) || item.code.toLocaleLowerCase().includes(query))
+    .map((item) => ({ keyword: item.name, categoryCode: item.code }));
+  return [...searchHistoryItems.value, ...categoryItems];
+});
 const places = ref([]);
-const destination = ref(null);
+const resultList = ref(null);
 const searched = ref(false);
 const loading = ref(false);
 const errorMessage = ref('');
-const fetchFailed = ref(false);
-const totalCnt = ref(0);
-const mapInstance = inject('parkingMap', ref(null));
+const pageIndex = ref(1);
+const pageCount = ref(0);
+const isListLimited = ref(false);
 
+// 비반응형 상태
 let attachedMap = null;
-let requestId = 0;
 let appliedKeyword = '';
-let placeController = null;
+let viewport = null;
+let refreshTimer;
+let requestId = 0;
+
+// ----- 생명주기 ----- //
+onMounted(refreshSearchHistory);
 
 watch(mapInstance, (nextMap) => {
-  if (placeController) {
-    placeController.destroy();
-    placeController = null;
-  }
-  
-  attachedMap?.un('moveend', refreshPlaces);
-  attachedMap?.un('change:size', refreshPlaces);
+  detachMap();
   attachedMap = nextMap;
-  
   if (!attachedMap) return;
-  
-  // Initialize viewport cache controller
-  placeController = createPlaceViewportCache({
-    fetchPage: async (params) => {
-      const response = await HttpHandler.listPlaces(params);
-      const items = HttpHandler.normalizePlaceListResponse(response);
-      return items;
-    },
-    onChange: (visiblePlaces, meta) => {
-      places.value = visiblePlaces.map(HttpHandler.transformPlaceResponse);
-      totalCnt.value = visiblePlaces.length;
-      fetchFailed.value = !!meta.error;
-    },
-    cacheScale: 1.5,
-    offscreenTtlMs: 15_000,
-    cacheTtlMs: 60_000,
-    maxVisible: 20,
-    maxOffscreen: 5,
-    pageSize: 10,
-    maxPages: 5,
-    debounceMs: 300,
-  });
-  
-  attachedMap.on('moveend', refreshPlaces);
-  attachedMap.on('change:size', refreshPlaces);
-  refreshPlaces();
+  attachedMap.on('moveend', refreshViewport);
+  attachedMap.on('change:size', refreshViewport);
+  refreshViewport();
 }, { immediate: true });
 
-// 현재 목록에 표시된 장소를 MapView의 공통 마커 레이어에 반영합니다.
-watch(places, (items) => {
-  const markers = [];
-  for (const place of items) {
-    const coord = util.getPlaceCoordinate(place);
-    if (!coord) continue;
-
-    markers.push({
-      id: `location-${place.id}`,
-      lat: coord.lat,
-      lng: coord.lng,
-      type: 'cus-location-mark',
-      data: place,
-    });
-  }
-  emit('update-map-markers', markers);
-}, { deep: true, immediate: true });
-
-// ----- 라이프 사이클 ----- //
-onMounted(async () => {
-  updateHistory();
+watch(placeListVersion, () => { void loadPlaces(1); });
+watch(placeCategoryCode, () => {
+  requestId++;
+  resetResults();
+  void loadPlaces(1);
 });
 
 onUnmounted(() => {
-  requestId += 1;
-  if (placeController) {
-    placeController.destroy();
-    placeController = null;
-  }
-  attachedMap?.un('moveend', refreshPlaces);
-  attachedMap?.un('change:size', refreshPlaces);
+  detachMap();
   emit('update-map-markers', []);
-})
+});
 
-// ----- 함수 정의 ----- //
-function updateHistory() {
-  historyItems.value = searchHistory.getAll().map((item) => item.keyword);
+// ----- 지도 뷰포트 ----- //
+function detachMap() {
+  requestId++;
+  clearTimeout(refreshTimer);
+  attachedMap?.un('moveend', refreshViewport);
+  attachedMap?.un('change:size', refreshViewport);
+  attachedMap = null;
+  viewport = null;
 }
 
-// 버튼 클릭 이벤트 핸들러
-async function handleEvent(action, payload) {
-  console.log('handleEvent triggered with action:', action, 'and payload:', payload);
-  switch (action) {
-    case 'search':
-      if (loading.value) return;
-      const value = String(searchText.value || keyword.value || '').trim();
-      destination.value = null;
-      errorMessage.value = '';
-      searched.value = true;
-      keyword.value = value;
-      appliedKeyword = value;
-      if (value) {
-        searchHistory.add({ key: value, keyword: value });
-        updateHistory();
-      }
-      if (placeController) {
-        placeController.invalidate();
-        await placeController.refresh();
-      }
-      // 검색 결과가 한 곳이면 목적지로 바로 연결합니다.
-      if (value && places.value.length === 1) selectDestination(places.value[0]);
-      break;
+function isValidBounds(bounds) {
+  return Object.values(bounds).every(Number.isFinite)
+    && bounds.minLon < bounds.maxLon
+    && bounds.minLat < bounds.maxLat;
+}
 
-    case 'select':
-      selectDestination(payload);
-      break;
+function isSameBounds(prev, next) {
+  return Boolean(prev) && BOUNDS_KEYS.every((key) => prev[key] === next[key]);
+}
 
-    case 'detail':
-      if (payload?.id != null) {
-        emit('show-detail', {
-          id: payload.id,
-          kind: 'place',
-        });
-      }
-      break;
+/** 지도 현재 상태에서 검색용 뷰포트를 계산한다. 유효하지 않으면 null. */
+function computeViewport(map) {
+  const size = map.getSize();
+  if (!size || size[0] <= 0 || size[1] <= 0) return null;
 
-    case 'clear':
-      searchText.value = '';
-      keyword.value = '';
-      appliedKeyword = '';
-      searched.value = false;
-      if (placeController) {
-        placeController.invalidate();
-        await placeController.refresh();
-      }
-      break;
-      
-    default:
-      console.error('알 수 없는 인증 액션 타입:', action);
+  const view = map.getView();
+  const center = view.getCenter();
+  if (!center) return null;
+
+  const projection = view.getProjection();
+  const [west, south, east, north] = transformExtent(view.calculateExtent(size), projection, 'EPSG:4326');
+  const bounds = {
+    minLon: Math.max(-180, west),
+    minLat: Math.max(-90, south),
+    maxLon: Math.min(180, east),
+    maxLat: Math.min(90, north),
+  };
+  if (!isValidBounds(bounds)) return null;
+
+  const [centerLon, centerLat] = toLonLat(center, projection);
+  const zoom = Math.max(0, Math.round(view.getZoom() ?? 0));
+  return { ...bounds, centerLat, centerLon, zoom };
+}
+
+function refreshViewport() {
+  const next = computeViewport(attachedMap);
+  if (!next || isSameBounds(viewport, next)) return;
+
+  viewport = next;
+  requestId++;
+  loading.value = true;
+  clearTimeout(refreshTimer);
+  refreshTimer = setTimeout(() => { void loadPlaces(1); }, VIEWPORT_DEBOUNCE_MS);
+}
+
+// ----- 검색 ----- //
+function clearCategoryFilter() {
+  placeCategoryCode.value = '';
+}
+
+function selectSearchSuggestion(item) {
+  if (!item.categoryCode) {
+    searchPlaces(item.keyword);
+    return;
+  }
+  appliedKeyword = '';
+  keyword.value = null;
+  searchText.value = '';
+  searched.value = false;
+  if (placeCategoryCode.value === item.categoryCode) {
+    resetResults();
+    void loadPlaces(1);
+  } else placeCategoryCode.value = item.categoryCode;
+}
+
+function searchPlaces(value = String(searchText.value ?? '').trim()) {
+  appliedKeyword = value;
+  keyword.value = value;
+  searchText.value = value;
+  searched.value = Boolean(value);
+  if (value) {
+    searchHistory.add({ key: value, keyword: value });
+    refreshSearchHistory();
+  }
+
+  resetResults();
+  void loadPlaces(1);
+}
+
+function resetResults() {
+  places.value = [];
+  pageIndex.value = 1;
+  pageCount.value = 0;
+  isListLimited.value = false;
+  emit('close-detail');
+  emit('update-map-markers', []);
+}
+
+function removeSearchHistory(item) {
+  searchHistory.remove(item.key ?? item.keyword);
+  refreshSearchHistory();
+}
+
+function clearSearchHistory() {
+  searchHistory.clear();
+  refreshSearchHistory();
+}
+
+function refreshSearchHistory() {
+  const history = searchHistory.getAll();
+  searchHistoryItems.value = Array.isArray(history)
+    ? history
+      .filter((item) => typeof item?.keyword === 'string' && item.keyword.trim())
+      .sort((first, second) => (second.updateTime ?? 0) - (first.updateTime ?? 0))
+    : [];
+}
+
+// ----- 응답 변환 ----- //
+function normalizePlaceSearchResponse(response) {
+  const page = response?.data ?? response?.result ?? response;
+  const items = page?.items ?? page?.list ?? page?.contents ?? page?.content;
+  const markers = page?.markers ?? items;
+  if (!Array.isArray(items) || !Array.isArray(markers) ||
+      !Number.isInteger(page?.pagination?.pageIndex) || !Number.isInteger(page.pagination.pageNum)) {
+    throw new Error('Invalid place search response.');
+  }
+  return { items, markers, pagination: page.pagination };
+}
+
+function transformPlace(apiPlace) {
+  return {
+    ...apiPlace,
+    id: apiPlace.poiId ?? apiPlace.id,
+    title: apiPlace.name,
+    road_name_address: apiPlace.roadNameAddress,
+    lat: apiPlace.latitude ?? apiPlace.lat,
+    lng: apiPlace.longitude ?? apiPlace.lng,
+  };
+}
+
+function buildMarkers(items) {
+  return items.flatMap((item) => {
+    const id = String(item?.poiId ?? item?.id ?? '');
+    const coord = util.getPlaceCoordinate(item);
+    if (!id || !coord) return [];
+    return [{
+      id: `location-${id}`,
+      ...coord,
+      type: MARKER_TYPE,
+      data: { id, ...coord, categoryCode: item.categoryCode },
+    }];
+  });
+}
+
+function scrollListToTop() {
+  if (resultList.value) resultList.value.scrollTop = 0;
+}
+
+// ----- 목록 조회 ----- //
+async function loadPlaces(nextPage) {
+  if (!viewport) return;
+  clearTimeout(refreshTimer);
+
+  const currentRequest = ++requestId;
+  const pageLimit = (attachedMap?.getView().getZoom() ?? 0) >= CLOSE_VIEW_ZOOM ? Infinity : DEFAULT_PAGE_LIMIT;
+  const requestedPage = Math.max(1, Math.min(nextPage, pageLimit));
+
+  loading.value = true;
+  errorMessage.value = '';
+
+  try {
+    const response = await HttpHandler.listPlaces({
+      ...viewport, keyword: appliedKeyword, categoryCode: placeCategoryCode.value, pageIndex: requestedPage, pageSize: PAGE_SIZE,
+    });
+    if (currentRequest !== requestId) return;
+
+    const { items, markers, pagination } = normalizePlaceSearchResponse(response);
+    const visiblePageCount = Math.min(pagination.pageNum, pageLimit);
+    // 실제 마지막 페이지와 확대 수준별 표시 범위를 함께 적용한다.
+    if (visiblePageCount > 0 && requestedPage > visiblePageCount) {
+      return await loadPlaces(visiblePageCount);
+    }
+
+    places.value = items.map(transformPlace);
+    pageIndex.value = pagination.pageNum > 0 ? pagination.pageIndex : 1;
+    pageCount.value = visiblePageCount;
+
+    isListLimited.value = pagination.pageNum > visiblePageCount;
+    scrollListToTop();
+    emit('update-map-markers', buildMarkers(markers));
+
+  } catch (error) {
+    if (currentRequest !== requestId) return;
+    errorMessage.value = MESSAGES.loadFailed;
+    console.error('장소 검색 실패:', error);
+    
+  } finally {
+    if (currentRequest === requestId) loading.value = false;
   }
 }
 
-function refreshPlaces() {
-  if (!placeController || !attachedMap) return;
-  
-  const size = attachedMap.getSize();
-  if (!size || size[0] <= 0 || size[1] <= 0) return;
-
-  const view = attachedMap.getView();
-  const center = view.getCenter();
-  if (!center) return;
-  
-  const projection = view.getProjection();
-  const [centerLon, centerLat] = toLonLat(center, projection);
-  const [west, south, east, north] = transformExtent(view.calculateExtent(size), projection, 'EPSG:4326');
-  
-  const minLon = Math.max(-180, west);
-  const minLat = Math.max(-90, south);
-  const maxLon = Math.min(180, east);
-  const maxLat = Math.min(90, north);
-  
-  if (![minLon, minLat, maxLon, maxLat].every(Number.isFinite) || minLon >= maxLon || minLat >= maxLat) return;
-
-  const zoomLevel = Math.max(0, Math.round(view.getZoom() ?? 0));
-  placeController.update(
-    { minLat, minLon, maxLat, maxLon },
-    { search: appliedKeyword, level: zoomLevel }
-  );
+// ----- 선택 / 이동 ----- //
+function showDetail(place) {
+  if (place?.id != null) emit('show-detail', { id: place.id, kind: 'place' });
 }
 
 function selectDestination(place) {
   const coord = util.getPlaceCoordinate(place);
   if (!coord) {
-    errorMessage.value = '선택한 장소에 좌표가 없습니다.';
+    errorMessage.value = MESSAGES.noCoordinate;
     return;
   }
-  
-  const { lat, lng } = coord;
+
   errorMessage.value = '';
-  destination.value = { id: place.id, name: util.getPlaceName(place), lat, lng };
-  
   try {
-    localStorage.setItem('route-search', JSON.stringify({ lat, lng, name: destination.value.name }));
+    localStorage.setItem(
+      ROUTE_SEARCH_STORAGE_KEY,
+      JSON.stringify({ ...coord, name: util.getPlaceName(place) }),
+    );
   } catch (error) {
-    console.error('도착지 저장 실패:', error);
-    errorMessage.value = '도착지를 저장하지 못했습니다. 브라우저 저장소 설정을 확인하세요.';
+    console.error('목적지 저장 실패:', error);
+    errorMessage.value = MESSAGES.saveFailed;
     return;
   }
   router.push('/map/directions');
@@ -248,45 +427,198 @@ function selectDestination(place) {
 </script>
 
 <style scoped>
+/* ----- 검색 ----- */
+.search-box {
+  width: 100%;
+  padding: 24px 12px 8px;
+}
+
 .inputbox {
   width: 100%;
-  flex: 1 1 100%;
-  margin: 0;
 }
 
 .inputbox :deep(.v-field__input) {
-  color: #364153 !important;
-  font-size: 16px !important;
+  color: #364153;
+  font-size: 16px; /* 16px 미만이면 iOS에서 입력 시 화면이 확대됨 */
 }
+
 .inputbox :deep(.v-field__input::placeholder) {
-  color: #364153 !important;
-  font-size: 16px !important;
-}
-.inputbox :deep(.v-field__overlay) {
-  border: 2.5px solid #8AB63F !important;
-  border-radius: 4px !important;
-}
-.inputbox :deep(.v-icon) {
-  color: #8AB63F !important;
+  color: #8B95A1;
   opacity: 1;
 }
-.container-list {
-  display: block;
-  flex: 1 1 0;
-  min-height: 0;
-  width: 100%;
-  margin: 0;
-  overflow-y: auto;
+
+.inputbox :deep(.v-field__prepend-inner),
+.inputbox :deep(.v-field__clearable) {
+  opacity: 1;
+}
+
+.inputbox :deep(.v-icon) {
+  color: #6A7282;
+}
+
+.inputbox :deep(.v-field--focused .v-field__prepend-inner .v-icon) {
+  color: #127ab7;
+}
+
+.category-suggestion-label { color: #127ab7; font-size: 11px; }
+
+/* ----- 최근 검색 (드롭다운) ----- */
+.history-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 12px 0;
+}
+
+.history-item {
+  min-height: 32px;
+  padding-block: 0;
+  font-size: 14px;
+}
+
+.history-item :deep(.v-list-item__prepend > .v-icon) {
+  margin-inline-end: 0;
+  font-size: 18px;
+}
+
+/* Vuetify 기본 간격(32px)이 아이콘과 글자 사이를 벌림 */
+.history-item :deep(.v-list-item__prepend > .v-icon ~ .v-list-item__spacer) {
+  width: 10px;
+}
+
+.history-remove {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border-radius: 4px;
+  color: #8B95A1;
+}
+
+.history-remove:hover { background: #F3F4F6; color: #364153; }
+.history-remove:focus-visible { outline: 2px solid #127ab7; outline-offset: 1px; }
+
+.history-remove .v-icon { color: inherit; }
+
+.history-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #6A7282;
+}
+
+.history-clear {
+  padding: 2px 6px;
+  border-radius: 4px;
+  font-size: 13px;
+  color: #127ab7;
+}
+
+.history-clear:hover { background: #F3F4F6; }
+.history-clear:focus-visible { outline: 2px solid #127ab7; outline-offset: 1px; }
+
+/* ----- 목록 헤더 ----- */
+.list-header-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 12px 12px 8px;
 }
 
 .list-header {
-  width: 100%;
-  font-size: 18px;
+  flex-shrink: 0;
+  margin: 0;
+  font-size: 15px;
   font-weight: 600;
-  margin: 12px 12px 0px 12px;
+  line-height: 22px;
+  color: #364153;
 }
 
-.searchbox-list {
-  margin: 24px 12px 8px 12px;
+.active-filter-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  min-width: 0;
+  height: 22px;
+  padding: 0 4px 0 8px;
+  border-radius: 11px;
+  background: #F3F4F6;
+  color: #364153;
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.active-filter-remove:hover { background: #E5E7EB; }
+.active-filter-remove:focus-visible { outline: 2px solid #127ab7; outline-offset: 1px; }
+
+.active-filter-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.active-filter-remove {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  color: #6A7282;
+}
+
+/* 작은 버튼의 터치 영역 확보 */
+.active-filter-remove::after {
+  content: '';
+  position: absolute;
+  inset: -4px;
+}
+
+.active-filter-remove:hover { background: #d6ecfa; }
+.active-filter-remove:focus-visible { outline: 2px solid #127ab7; outline-offset: 1px; }
+.active-filter-remove .v-icon { color: inherit; }
+
+/* ----- 목록 ----- */
+.container-list {
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  overflow-y: auto;
+}
+
+.state-message {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 16px 12px;
+  font-size: 14px;
+  line-height: 20px;
+  color: #8B95A1;
+}
+
+.state-message--error {
+  color: #E7000B;
+}
+
+.state-message .v-icon {
+  flex-shrink: 0;
+  color: inherit;
+}
+
+/* ----- 페이지네이션 ----- */
+.place-pagination {
+  width: 100%;
+  padding: 8px 0;
+  border-top: 1px solid #E5E7EB;
+}
+
+.page-limit-hint { margin: 0 12px 6px; color: #6a7282; font-size: 11px; line-height: 1.6; }
+
+/* 테마 색 대신 무채색으로 현재 페이지만 구분 */
+.place-pagination :deep(.v-pagination__item--is-active .v-btn) {
+  background-color: #E5E7EB;
+  color: #364153;
 }
 </style>
