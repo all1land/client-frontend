@@ -76,7 +76,11 @@
 
   <v-divider />
 
-  <DirectionResult v-if="routesResponse" :result="routesResponse.data" />
+  <DirectionResult
+    v-if="routesResponse"
+    :result="routesResponse.data"
+    @start-guidance="handleEvent('guide')"
+  />
   <h2 v-else class="list-header">주차장</h2>
   
   <div v-if="routesError" class="state-message state-message--error" role="alert">
@@ -108,6 +112,8 @@ import DirectionResult from '@/components/map/directions/DirectionResult.vue';
 const emit = defineEmits(['update-map-markers', 'update-map-route', 'show-detail', 'close-detail']);
 const currentLocation = inject('currentLocation', ref(null));
 const mapInstance = inject('parkingMap', ref(null));
+const isGuiding = inject('isGuiding', ref(false));
+const startGuidance = inject('startGuidance', null);
 const arrivalVersion = inject('arrivalVersion', ref(0));
 
 const departure = ref({ lat: null, lng: null, name: null });
@@ -146,6 +152,11 @@ watch(mapInstance, (map) => {
 watch([arrival, radiusMeters], () => {
   radiusDraw?.setCircle(arrival.value, radiusMeters.value);
 }, { deep: true });
+
+// 경로 안내 중에는 검색 반경을 숨깁니다.
+watch(isGuiding, (guiding) => {
+  radiusDraw?.setCircle(guiding ? null : arrival.value, radiusMeters.value);
+});
 
 watch(radiusMeters, () => fetchListParking());
 
@@ -255,6 +266,14 @@ function handleEvent(action, payload) {
   switch (action) {
     case 'search':
       fetchGetRoutes();
+      break;
+
+    case 'guide':
+      startGuidance?.({
+        route: routesResponse.value?.data,
+        parkingName: parking.value.name ?? '',
+        destinationName: arrival.value.name ?? '',
+      });
       break;
 
     case 'detail':

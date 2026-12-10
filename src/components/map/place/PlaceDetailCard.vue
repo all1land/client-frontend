@@ -14,15 +14,6 @@
         <v-row class="justify-start | align-center" no-gutters>
             <div class="title-text">{{ placeDetail.name }}</div>
             <div class="ml-2 | category-text">{{ categoryName }}</div>
-            <v-chip
-                class="arrive-chip ml-auto"
-                variant="outlined" density="comfortable" color="#127ab7" base-color="#127ab7"
-                size="small"
-                :disabled="!canArrive"
-                @click="onArrive"
-            >
-                도착
-            </v-chip>
         </v-row>
 
         <!-- 연락처 / 주소 -->
@@ -39,6 +30,17 @@
                 <span v-else class="description-text">-</span>
             </v-col>
         </v-row>
+
+        <!-- 버튼 줄: 목록 카드와 같은 버튼 (출발·전화 등도 여기에 나란히 추가) -->
+        <div class="card-actions">
+            <PlaceActionButton
+                :disabled="!canArrive"
+                :aria-label="`${placeDetail.name} 도착지로 설정`"
+                @click="onArrive"
+            >
+                도착
+            </PlaceActionButton>
+        </div>
 
         <v-divider class="my-3" />
 
@@ -65,6 +67,7 @@ import { computed, ref, watch, onUnmounted, onMounted, inject } from "vue";
 
 import * as HttpHandler from '@/common/HttpHandler.js';
 import Util from '@/common/Util.js';
+import PlaceActionButton from '@/components/map/place/PlaceActionButton.vue';
 
 const props = defineProps({
     place: { 
@@ -179,10 +182,11 @@ async function fetchGetDetailPlace(placeId) {
     text-align: center;
 }
 
-.arrive-chip {
-    flex-shrink: 0;
-    background-color: #FFFFFF;
-    cursor: pointer;
+.card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 12px;
 }
 
 .info-row {

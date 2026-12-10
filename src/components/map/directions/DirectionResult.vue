@@ -43,6 +43,18 @@
       </div>
     </v-row>
 
+    <v-btn
+      class="mt-3 | guidance-btn"
+      variant="flat"
+      color="#127ab7"
+      size="large"
+      block
+      prepend-icon="mdi-navigation-variant"
+      @click="emit('start-guidance')"
+    >
+      경로 안내
+    </v-btn>
+
     <v-divider class="my-3" />
 
     <!-- 구간별 타임라인 -->
@@ -79,6 +91,8 @@ const props = defineProps({
     default: null,
   },
 });
+
+const emit = defineEmits(['start-guidance']);
 
 // 구간별 표시 색상
 const COLORS = {
@@ -252,6 +266,14 @@ function formatDistance(meters) {
 
 .bar-segment:last-child {
   border-radius: 0px 14px 14px 0px;
+}
+
+/* ----- 경로 안내 버튼 ----- */
+.guidance-btn {
+  border-radius: 8px;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0;
 }
 
 /* ----- 섹션 ----- */

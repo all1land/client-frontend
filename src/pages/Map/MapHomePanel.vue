@@ -1,5 +1,6 @@
 <template>
-  <!-- 검색 -->
+  <!-- 검색 (모바일에서는 지도 위쪽 검색바 자리로 옮겨 보여 줍니다) -->
+  <Teleport defer to="#map-top-search" :disabled="!isMobile">
   <div class="search-box">
     <v-combobox
       v-model="keyword"
@@ -57,6 +58,7 @@
       </template>
     </v-combobox>
   </div>
+  </Teleport>
 
   <!-- 목록 헤더 -->
   <div class="list-header-row">
@@ -117,6 +119,7 @@ import * as HttpHandler from '@/common/HttpHandler.js';
 import { searchHistory } from '@/common/MapHistory.js';
 import Util from '@/common/Util.js';
 import PlaceCard from '@/components/map/place/PlaceCard.vue';
+import { useIsMobile } from '@/common/useIsMobile.js';
 
 // ----- 상수 ----- //
 const PAGE_SIZE = 10;
@@ -138,6 +141,7 @@ const emit = defineEmits(['update-map-markers', 'show-detail', 'close-detail']);
 const router = useRouter();
 const util = Util.getInstance();
 const mapInstance = inject('parkingMap', ref(null));
+const isMobile = useIsMobile();
 const placeListVersion = inject('placeListVersion', ref(0));
 const placeCategoryCode = inject('placeCategoryCode', ref(''));
 const placeCategoryOptions = inject('placeCategoryOptions', ref([]));
