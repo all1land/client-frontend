@@ -228,9 +228,11 @@ function handleEvent(action) {
     justify-content: center;
 }
 
-.parking-card:hover .arrive-chip,
-.parking-card:focus-within .arrive-chip {
-    opacity: 1;
-    pointer-events: auto;
+/* 모바일에서는 '주차' 버튼 항상 표시 */
+@media (max-width: 768px) {
+    .parking-card .arrive-chip {
+        opacity: 1;
+        pointer-events: auto;
+    }
 }
 </style>

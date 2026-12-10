@@ -77,7 +77,16 @@
   </div>
 
   <!-- 목록 -->
-  <div ref="resultList" class="container-list" :aria-busy="loading">
+  <div
+    ref="resultList"
+    class="container-list"
+    :aria-busy="loading"
+    @scroll.passive="onListScroll"
+  >
+  <div v-if="loading" class="state-message" role="status">
+    <v-progress-circular indeterminate size="20" width="2" color="primary" />
+    <span>장소를 불러오는 중입니다.</span>
+  </div>
     <PlaceCard
       v-for="place in places"
       :key="place.id"
@@ -95,20 +104,6 @@
       <span>현재 지도 영역에 검색 결과가 없습니다.</span>
     </div>
   </div>
-
-  <!-- 페이지네이션 -->
-  <div v-if="pageCount > 1" class="place-pagination">
-    <v-pagination
-      :model-value="pageIndex"
-      :length="pageCount"
-      :total-visible="7"
-      :disabled="loading"
-      size="small"
-      density="compact"
-      aria-label="장소 검색 결과 페이지"
-      @update:model-value="loadPlaces"
-    />
-  </div>
 </template>
 
 <script setup>
@@ -123,8 +118,7 @@ import { useIsMobile } from '@/common/useIsMobile.js';
 
 // ----- 상수 ----- //
 const PAGE_SIZE = 10;
-const DEFAULT_PAGE_LIMIT = 10;
-const CLOSE_VIEW_ZOOM = 18;
+const SCROLL_THRESHOLD = 100;
 const VIEWPORT_DEBOUNCE_MS = 300;
 const ROUTE_SEARCH_STORAGE_KEY = 'route-search';
 const MARKER_TYPE = 'cus-location-mark';
@@ -169,7 +163,6 @@ const loading = ref(false);
 const errorMessage = ref('');
 const pageIndex = ref(1);
 const pageCount = ref(0);
-const isListLimited = ref(false);
 
 // 비반응형 상태
 let attachedMap = null;
@@ -295,7 +288,6 @@ function resetResults() {
   places.value = [];
   pageIndex.value = 1;
   pageCount.value = 0;
-  isListLimited.value = false;
   emit('close-detail');
   emit('update-map-markers', []);
 }
@@ -360,48 +352,101 @@ function scrollListToTop() {
   if (resultList.value) resultList.value.scrollTop = 0;
 }
 
+// ----- 무한스크롤 ----- //
+function onListScroll(event) {
+  const element = event.target;
+
+  // 조회 중이거나 마지막 페이지라면 추가 조회하지 않음
+  if (loading.value || pageIndex.value >= pageCount.value) {
+    return;
+  }
+
+  // 현재 스크롤 위치에서 목록 하단까지 남은 거리
+  const remaining =
+    element.scrollHeight - element.scrollTop - element.clientHeight;
+
+  // 하단 100px 이내 진입 시 다음 페이지 조회
+  if (remaining <= SCROLL_THRESHOLD) {
+    void loadPlaces(pageIndex.value + 1);
+  }
+}
+
 // ----- 목록 조회 ----- //
-async function loadPlaces(nextPage) {
+
+async function loadPlaces(nextPage = 1) {
   if (!viewport) return;
+
+  const requestedPage = Math.max(1, nextPage);
+  const isFirstPage = requestedPage === 1;
+
+  // 추가 페이지 중복 요청 방지
+  if (!isFirstPage && loading.value) return;
+
   clearTimeout(refreshTimer);
 
+  // 요청마다 번호를 발급하여 이전 요청 응답 무시
   const currentRequest = ++requestId;
-  const pageLimit = (attachedMap?.getView().getZoom() ?? 0) >= CLOSE_VIEW_ZOOM ? Infinity : DEFAULT_PAGE_LIMIT;
-  const requestedPage = Math.max(1, Math.min(nextPage, pageLimit));
 
   loading.value = true;
   errorMessage.value = '';
 
   try {
     const response = await HttpHandler.listPlaces({
-      ...viewport, keyword: appliedKeyword, categoryCode: placeCategoryCode.value, pageIndex: requestedPage, pageSize: PAGE_SIZE,
+      ...viewport,
+      keyword: appliedKeyword,
+      categoryCode: placeCategoryCode.value,
+      pageIndex: requestedPage,
+      pageSize: PAGE_SIZE,
     });
+
+    // 검색 조건 또는 지도 영역이 변경된 이전 요청이면 무시
     if (currentRequest !== requestId) return;
 
-    const { items, markers, pagination } = normalizePlaceSearchResponse(response);
-    const visiblePageCount = Math.min(pagination.pageNum, pageLimit);
-    // 실제 마지막 페이지와 확대 수준별 표시 범위를 함께 적용한다.
-    if (visiblePageCount > 0 && requestedPage > visiblePageCount) {
-      return await loadPlaces(visiblePageCount);
+    const { items, markers, pagination } =
+      normalizePlaceSearchResponse(response);
+
+    const transformedItems = items.map(transformPlace);
+
+    if (isFirstPage) {
+      // 첫 페이지: 기존 목록 교체
+      places.value = transformedItems;
+      scrollListToTop();
+    } else {
+      // 다음 페이지: 기존 목록 뒤에 추가
+      const existingIds = new Set(
+        places.value.map((place) => String(place.id))
+      );
+
+      const newItems = transformedItems.filter(
+        (place) => !existingIds.has(String(place.id))
+      );
+
+      places.value = [...places.value, ...newItems];
     }
 
-    places.value = items.map(transformPlace);
-    pageIndex.value = pagination.pageNum > 0 ? pagination.pageIndex : 1;
-    pageCount.value = visiblePageCount;
+    // 현재 페이지와 서버의 전체 페이지 수
+    pageIndex.value =
+      pagination.pageNum > 0 ? pagination.pageIndex : 1;
 
-    isListLimited.value = pagination.pageNum > visiblePageCount;
-    scrollListToTop();
-    emit('update-map-markers', buildMarkers(markers));
+    pageCount.value = pagination.pageNum;
+
+    if (isFirstPage) {
+      emit('update-map-markers', buildMarkers(markers));
+    }
 
   } catch (error) {
     if (currentRequest !== requestId) return;
+
     errorMessage.value = MESSAGES.loadFailed;
     console.error('장소 검색 실패:', error);
-    
+
   } finally {
-    if (currentRequest === requestId) loading.value = false;
+    if (currentRequest === requestId) {
+      loading.value = false;
+    }
   }
 }
+
 
 // ----- 선택 / 이동 ----- //
 function showDetail(place) {
@@ -611,18 +656,4 @@ function selectDestination(place) {
   color: inherit;
 }
 
-/* ----- 페이지네이션 ----- */
-.place-pagination {
-  width: 100%;
-  padding: 8px 0;
-  border-top: 1px solid #E5E7EB;
-}
-
-.page-limit-hint { margin: 0 12px 6px; color: #6a7282; font-size: 11px; line-height: 1.6; }
-
-/* 테마 색 대신 무채색으로 현재 페이지만 구분 */
-.place-pagination :deep(.v-pagination__item--is-active .v-btn) {
-  background-color: #E5E7EB;
-  color: #364153;
-}
 </style>

@@ -27,7 +27,7 @@
       color="#364153"
       hide-details
       placeholder="주차장 선택"
-      @keydown.enter.prevent="handleEvent('select')"
+      readonly
     >
       <template #prepend-inner>
         <v-icon icon="mdi-circle-outline" size="12" color="#228CCA" />
@@ -44,6 +44,7 @@
       hide-details
       readonly
       placeholder="도착지"
+      @click="router.push('/map')"
     >
       <template #prepend-inner>
         <v-icon icon="mdi-circle-outline" size="12" color="#F56652" />
@@ -67,7 +68,7 @@
       color="#127ab7"
       append-icon="mdi-chevron-right"
       :loading="routesLoading"
-      :disabled="routesLoading"
+      :disabled="routesLoading || !canSearchRoutes"
       @click="handleEvent('search')"
     >
       길찾기
@@ -92,6 +93,7 @@
     v-if="!routesResponse"
     :items="parkingList"
     :recommended-ids="recommendedParkingIds"
+    :selected-id="parking.id"
     @select="handleEvent('select', $event)"
     @click="handleEvent('detail', $event)"
   />
@@ -99,7 +101,7 @@
 
 <script setup>
 // ----- 선언부 ----- //
-import { onMounted, onUnmounted, ref, watch, inject} from "vue";
+import { computed, onMounted, onUnmounted, ref, watch, inject} from "vue";
 import { useRouter, useRoute } from "vue-router";
 import { routes } from "@/router"
 
@@ -131,12 +133,30 @@ const recommendedParkingIds = ref([]);
 const recommendationsLoading = ref(false);
 const recommendationsError = ref('');
 
+const router = useRouter();
 const routesResponse = ref(null);
 const routesLoading = ref(false);
 const routesError = ref('');
+const canSearchRoutes = computed(() => {
+  const isValidPoint = (point) =>
+    Number.isFinite(point?.lat) &&
+    Number.isFinite(point?.lng) &&
+    Math.abs(point.lat) <= 90 &&
+    Math.abs(point.lng) <= 180;
+
+  const parkingId = parking.value.id;
+
+  return (
+    isValidPoint(departure.value) &&
+    isValidPoint(arrival.value) &&
+    /^\d+$/.test(String(parkingId)) &&
+    !/^0+$/.test(String(parkingId))
+  );
+});
 
 let routesRequestId = 0;
 let parkingRequestId = 0;
+let recommendationsRequestId = 0;
 let radiusDraw = null;
 
 watch(mapInstance, (map) => {
@@ -178,10 +198,13 @@ onUnmounted(() => {
   emit('close-detail');
   radiusDraw?.destroy();
   emit('update-map-route', null);
+
   routesRequestId++;
   parkingRequestId++;
+  recommendationsRequestId++;
+
   emit('update-map-markers', []);
-})
+});
 
 // 출발지, 도착지, 주차지 변경 시 로컬 스토리지에 저장하는 함수 호출
 watch([departure, arrival, parking], () => updateRouteSearch(), { deep: true });
@@ -333,7 +356,7 @@ function getStoredDepart() {
   departure.value = {
     lat: location.latitude,
     lng: location.longitude,
-    name: '올포랜드',
+    name: '현재 위치',
   };
   return departure.value;
 }
@@ -365,6 +388,10 @@ function hasValidArrivalCoordinates() {
 
 async function fetchListParking() {
   const requestId = ++parkingRequestId;
+
+  // 기존 추천 요청 결과 무효화
+  ++recommendationsRequestId;
+  recommendationsLoading.value = false;
   const { lat, lng } = arrival.value;
   const radius = radiusMeters.value;
   parkingList.value = [];
@@ -418,40 +445,75 @@ async function fetchListParking() {
   }
 }
 
-async function fetchParkingRecommendations() {
-  const { lat, lng } = arrival.value;
-  const { latitude: depLat, longitude: depLng } = currentLocation.value || {};
-  const radius = radiusMeters.value;
-  recommendedParkingIds.value = [];
 
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) ||
-      !Number.isFinite(depLat) || !Number.isFinite(depLng)) {
+async function fetchParkingRecommendations() {
+  const requestId = ++recommendationsRequestId;
+
+  const { lat, lng } = arrival.value;
+  const { latitude: depLat, longitude: depLng } =
+    currentLocation.value || {};
+
+  const radius = radiusMeters.value;
+
+  recommendedParkingIds.value = [];
+  recommendationsError.value = '';
+
+  if (
+    !Number.isFinite(lat) ||
+    !Number.isFinite(lng) ||
+    !Number.isFinite(depLat) ||
+    !Number.isFinite(depLng)
+  ) {
+    recommendationsLoading.value = false;
     return;
   }
 
   recommendationsLoading.value = true;
-  recommendationsError.value = '';
-  
+
   try {
     const response = await HttpHandler.getParkingRecommendations({
-      origin: { latitude: depLat, longitude: depLng },
-      departurePoi: { latitude: depLat, longitude: depLng },
-      destination: { latitude: lat, longitude: lng },
+      origin: {
+        latitude: depLat,
+        longitude: depLng,
+      },
+      departurePoi: {
+        latitude: depLat,
+        longitude: depLng,
+      },
+      destination: {
+        latitude: lat,
+        longitude: lng,
+      },
       radius,
       limit: 3,
     });
 
-    if (response?.data?.recommendations && Array.isArray(response.data.recommendations)) {
-      recommendedParkingIds.value = response.data.recommendations
-        .map((rec) => rec.parkingId)
+    // 이전 요청 결과는 화면에 반영하지 않음
+    if (requestId !== recommendationsRequestId) return;
+
+    const recommendations = response?.data?.recommendations;
+
+    if (Array.isArray(recommendations)) {
+      recommendedParkingIds.value = recommendations
+        .map((item) => item.parkingId)
         .filter((id) => id != null);
     }
+
   } catch (error) {
-    console.warn('추천 주차장 조회 실패:', error.message);
+    if (requestId !== recommendationsRequestId) return;
+
+    recommendationsError.value =
+      '추천 주차장 정보를 불러오지 못했습니다.';
+
+    console.warn('추천 주차장 조회 실패:', error);
+
   } finally {
-    recommendationsLoading.value = false;
+    if (requestId === recommendationsRequestId) {
+      recommendationsLoading.value = false;
+    }
   }
 }
+
 
 async function fetchGetRoutes() {
   if (routesLoading.value) return;

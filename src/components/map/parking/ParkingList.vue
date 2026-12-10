@@ -42,18 +42,26 @@ import ParkingCard from '@/components/map/parking/ParkingCard.vue';
 const props = defineProps({
   items: { type: Array, default: () => [] },
   recommendedIds: { type: Array, default: () => [] },
-  selectedId: { type: String, default: '' },
+  selectedId: { type: [String, Number], default: null, },
 });
 
 const emit = defineEmits(['select', 'click']);
 
-const recommendedItems = computed(() => {
-  return props.items.filter((item) => props.recommendedIds.includes(item.id));
-});
+const recommendedIdSet = computed(
+  () => new Set(props.recommendedIds.map(String))
+);
 
-const nonRecommendedItems = computed(() => {
-  return props.items.filter((item) => !props.recommendedIds.includes(item.id));
-});
+const recommendedItems = computed(() =>
+  props.items.filter((item) =>
+    recommendedIdSet.value.has(String(item.id))
+  )
+);
+
+const nonRecommendedItems = computed(() =>
+  props.items.filter((item) =>
+    !recommendedIdSet.value.has(String(item.id))
+  )
+);
 
 function onSelect(parking) {
   emit('select', parking);
