@@ -1,6 +1,10 @@
 <template>
   <!-- 검색 (모바일에서는 지도 위쪽 검색바 자리로 옮겨 보여 줍니다) -->
-  <Teleport defer to="#map-top-search" :disabled="!isMobile">
+  <Teleport
+    defer
+    to="#map-top-search"
+    :disabled="!isMobile || props.embedded"
+  >
   <div class="search-box">
     <v-combobox
       v-model="keyword"
@@ -115,6 +119,7 @@ import { searchHistory } from '@/common/MapHistory.js';
 import Util from '@/common/Util.js';
 import PlaceCard from '@/components/map/place/PlaceCard.vue';
 import { useIsMobile } from '@/common/useIsMobile.js';
+import MapHomePanel from '@/pages/Map/MapHomePanel.vue';
 
 // ----- 상수 ----- //
 const PAGE_SIZE = 10;
@@ -131,9 +136,16 @@ const MESSAGES = {
 };
 
 // ----- 선언부 ----- //
+const props = defineProps({
+  embedded: {
+    type: Boolean,
+    default: false,
+  },
+});
 const emit = defineEmits(['update-map-markers', 'show-detail', 'close-detail']);
 const router = useRouter();
 const util = Util.getInstance();
+const selectArrival = inject('selectArrival', null);
 const mapInstance = inject('parkingMap', ref(null));
 const isMobile = useIsMobile();
 const placeListVersion = inject('placeListVersion', ref(0));
@@ -455,22 +467,37 @@ function showDetail(place) {
 
 function selectDestination(place) {
   const coord = util.getPlaceCoordinate(place);
+
   if (!coord) {
     errorMessage.value = MESSAGES.noCoordinate;
     return;
   }
 
+  // 길찾기 화면에서 장소 목록을 재사용하는 경우
+  if (props.embedded) {
+    if (typeof selectArrival === 'function') {
+      selectArrival(place);
+    }
+    return;
+  }
+
+  // 아래는 기존 코드 그대로 유지
   errorMessage.value = '';
+
   try {
     localStorage.setItem(
       ROUTE_SEARCH_STORAGE_KEY,
-      JSON.stringify({ ...coord, name: util.getPlaceName(place) }),
+      JSON.stringify({
+        ...coord,
+        name: util.getPlaceName(place),
+      }),
     );
   } catch (error) {
     console.error('목적지 저장 실패:', error);
     errorMessage.value = MESSAGES.saveFailed;
     return;
   }
+
   router.push('/map/directions');
 }
 </script>
