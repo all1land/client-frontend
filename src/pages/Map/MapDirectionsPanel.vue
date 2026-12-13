@@ -26,11 +26,16 @@
       base-color="#364153"
       color="#364153"
       hide-details
-      placeholder="주차장 선택"
       readonly
+      placeholder="주차장 선택"
+      @click="onParkingInputClick"
     >
       <template #prepend-inner>
-        <v-icon icon="mdi-circle-outline" size="12" color="#228CCA" />
+        <v-icon
+          icon="mdi-circle-outline"
+          size="12"
+          color="#228CCA"
+        />
       </template>
     </v-text-field>
     <v-text-field
@@ -77,26 +82,55 @@
 
   <v-divider />
 
-  <DirectionResult
-    v-if="routesResponse"
-    :result="routesResponse.data"
-    @start-guidance="handleEvent('guide')"
+<!-- 1. 경로 조회 완료: 기존 길찾기 결과 표시 -->
+<DirectionResult
+  v-if="routesResponse"
+  :result="routesResponse.data"
+  @start-guidance="handleEvent('guide')"
+/>
+
+<!-- 2. 도착지 미선택: 기존 주변 장소 목록 표시 -->
+<div
+  v-else-if="!hasValidArrivalCoordinates()"
+  class="directions-place-picker"
+>
+  <MapHomePanel
+    embedded
+    @update-map-markers="forwardPlaceMarkers"
+    @show-detail="emit('show-detail', $event)"
+    @close-detail="emit('close-detail')"
   />
-  <h2 v-else class="list-header">주차장</h2>
-  
-  <div v-if="routesError" class="state-message state-message--error" role="alert">
+</div>
+
+<!-- 3. 도착지 선택 완료: 주차장 목록 표시 -->
+<template v-else>
+
+  <div
+    v-if="routesError"
+    class="state-message state-message--error"
+    role="alert"
+  >
     <v-icon icon="mdi-alert-circle-outline" size="18" />
     <span>{{ routesError }}</span>
   </div>
 
   <ParkingList
-    v-if="!routesResponse"
     :items="parkingList"
     :recommended-ids="recommendedParkingIds"
     :selected-id="parking.id"
     @select="handleEvent('select', $event)"
     @click="handleEvent('detail', $event)"
   />
+</template>
+
+  <v-snackbar
+    v-model="showArrivalAlert"
+    color="warning"
+    location="top"
+    :timeout="2500"
+  >
+    도착지를 먼저 선택해주세요.
+  </v-snackbar>
 </template>
 
 <script setup>
@@ -110,6 +144,7 @@ import { createMapDraw } from '@/common/MapDraw.js';
 import { routeHistory } from '@/common/MapHistory.js';
 import ParkingList from '@/components/map/parking/ParkingList.vue';
 import DirectionResult from '@/components/map/directions/DirectionResult.vue';
+import MapHomePanel from '@/pages/Map/MapHomePanel.vue';
 
 const emit = defineEmits(['update-map-markers', 'update-map-route', 'show-detail', 'close-detail']);
 const currentLocation = inject('currentLocation', ref(null));
@@ -117,6 +152,7 @@ const mapInstance = inject('parkingMap', ref(null));
 const isGuiding = inject('isGuiding', ref(false));
 const startGuidance = inject('startGuidance', null);
 const arrivalVersion = inject('arrivalVersion', ref(0));
+const showArrivalAlert = ref(false);
 
 const departure = ref({ lat: null, lng: null, name: null });
 const arrival = ref({ lat: null, lng: null, name: null });
@@ -219,6 +255,12 @@ watch([departure, arrival, parking], () => {
 
 // 지도 렌더링은 MapView에서 처리하고, 패널은 표시할 좌표와 타입을 전달합니다.
 watch([departure, arrival, parking, parkingList], () => {
+  
+  // 도착지 선택 전에는 MapHomePanel이 장소 마커를 관리
+  if (!hasValidArrivalCoordinates()) {
+    return;
+  }
+
   const markers = parkingList.value
     .filter((item) => parking.value.id == null || item.id !== parking.value.id)
     .map((item) => ({
@@ -284,10 +326,30 @@ function setInputForm() {
   fetchListParking();
 }
 
+function forwardPlaceMarkers(markers) {
+  // 도착지를 선택하기 전에는 기존 장소 마커 사용
+  if (!hasValidArrivalCoordinates()) {
+    emit('update-map-markers', markers);
+  }
+}
+
+// 도착지를 선택하지 않은 상태에서 주차장 입력란 클릭 시 안내
+function onParkingInputClick() {
+  if (!hasValidArrivalCoordinates()) {
+    showArrivalAlert.value = true;
+    return;
+  }
+}
+
 // 버튼 클릭 및 카드 선택 이벤트 핸들러
 function handleEvent(action, payload) {
   switch (action) {
     case 'search':
+      if (!hasValidArrivalCoordinates()) {
+        showArrivalAlert.value = true;
+        break;
+      }
+
       fetchGetRoutes();
       break;
 
@@ -664,5 +726,40 @@ async function fetchGetRoutes() {
 .state-message .v-icon {
   flex-shrink: 0;
   color: inherit;
+}
+
+/* 길찾기 화면에서 기존 장소 목록 재사용 */
+.directions-place-picker {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-height: 0;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* 기존 검색창 */
+.directions-place-picker :deep(.search-box) {
+  flex: 0 0 auto;
+  padding-top: 12px;
+}
+
+/* 기존 주변 장소 제목 */
+.directions-place-picker :deep(.list-header-row) {
+  flex: 0 0 auto;
+}
+
+/* 기존 장소 목록 - 독립 스크롤 */
+.directions-place-picker :deep(.container-list) {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+/* 무한스크롤 추가 조회 상태 및 카드가 정상 표시되도록 */
+.directions-place-picker :deep(.place-card) {
+  flex-shrink: 0;
 }
 </style>
