@@ -71,10 +71,13 @@ onUnmounted(() => {
 // ----- 함수 정의 ----- //
 async function loadCategories() {
   if (loading.value) return;
+
   loading.value = true;
   loadError.value = '';
+
   try {
     const response = await HttpHandler.listCommonCodes('PLACE_CATEGORY', { includeInactive: false });
+
     if (disposed) return;
     if (!Array.isArray(response?.data)) throw new Error('Invalid categories');
     categories.value = response.data;
@@ -82,11 +85,13 @@ async function loadCategories() {
     if (props.modelValue && !categories.value.some((item) => item.code === props.modelValue)) {
       emit('update:modelValue', '');
     }
+
   } catch (error) {
     if (!disposed) {
       console.error('장소 분류 조회 실패:', error);
       loadError.value = '분류를 불러오지 못했습니다.';
     }
+    
   } finally {
     if (!disposed) loading.value = false;
   }

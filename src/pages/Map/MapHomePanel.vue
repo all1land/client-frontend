@@ -376,6 +376,7 @@ async function loadPlaces(nextPage) {
 
     const { items, markers, pagination } = normalizePlaceSearchResponse(response);
     const visiblePageCount = Math.min(pagination.pageNum, pageLimit);
+
     // 실제 마지막 페이지와 확대 수준별 표시 범위를 함께 적용한다.
     if (visiblePageCount > 0 && requestedPage > visiblePageCount) {
       return await loadPlaces(visiblePageCount);
