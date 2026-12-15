@@ -11,33 +11,15 @@
         @keydown.enter.self.prevent="handleEvent('click')"
         @keydown.space.self.prevent="handleEvent('click')"
     >
-        <!-- hover 시 나타나는 주차 버튼 -->
-        <v-chip
-            class="arrive-chip"
-            variant="outlined" density="comfortable" rounded="circle" base-color="#127ab7" color="#127ab7"
-            aria-label="이 주차장으로 선택"
-            @click.stop="handleEvent('select')"
-        >
-            주차
-        </v-chip>
+        <!-- 추천 배지: 카드 오른쪽 위에 동그랗게 -->
+        <span v-if="props.isRecommended" class="recommended-badge" aria-label="추천 주차장">추천</span>
 
         <!-- 헤더 -->
-        <v-row no-gutters class="align-center | header-row">
-            <!-- 추천 배지 -->
+        <v-row no-gutters class="align-center | header-row" :class="{ 'header-row--badge': props.isRecommended }">
             <div class="card-title">{{ props.parking.address }}</div>
             <div class="ml-2 | category-box">{{ categoryName }}</div>
             <div class="ml-1 | category-box">{{ parkingTypeName }}</div>
         </v-row>
-        <v-chip
-            v-if="props.isRecommended"
-            class="recommended-badge"
-            prepend-icon="mdi-star"
-            size="small"
-            color="#8AB63F"
-            text-color="white"
-        >
-            추천
-        </v-chip>
 
         <!-- 전화 / 주소 -->
         <v-row no-gutters class="pa-0 | mt-1">
@@ -57,6 +39,16 @@
             <div class="mx-1 | card-description">|</div>
             <div class="card-description">주차면: {{ props.parking.totalSpaces || 0 }}</div>
         </v-row>
+
+        <!-- 버튼 줄: 장소 목록의 '도착' 버튼과 같은 모양·자리 (항상 보임) -->
+        <div class="card-actions">
+            <PlaceActionButton
+                :aria-label="`${props.parking.address} 주차장으로 선택`"
+                @click="handleEvent('select')"
+            >
+                주차
+            </PlaceActionButton>
+        </div>
     </v-card>
 </template>
 
@@ -65,6 +57,7 @@
 import { onMounted, onUnmounted, ref, computed, watch, inject} from "vue";
 import { useRouter, useRoute } from "vue-router";
 import * as HttpHandler from '@/common/HttpHandler.js';
+import PlaceActionButton from '@/components/map/place/PlaceActionButton.vue';
 
 const props = defineProps({
     parking: {
@@ -151,9 +144,15 @@ function handleEvent(action) {
     position: relative;
 }
 
-.parking-card:hover,
 .parking-card--selected {
     background-color: #F3F4F6;
+}
+
+/* 카드 hover (마우스가 있는 화면에서만: 터치 화면에서는 누른 뒤에도 회색이 남음) */
+@media (hover: hover) {
+    .parking-card:hover {
+        background-color: #F3F4F6;
+    }
 }
 
 .parking-card--recommended {
@@ -165,8 +164,8 @@ function handleEvent(action) {
     color: #FFF8E6;
 } */
 
-/* 우측 '주차' 버튼 영역만큼 비워서 텍스트와 겹치지 않게 */
-.header-row {
+/* 오른쪽 위 추천 배지만큼 비워서 텍스트와 겹치지 않게 */
+.header-row--badge {
     padding-right: 44px;
 }
 
@@ -197,42 +196,31 @@ function handleEvent(action) {
     color: #8B95A1;
 }
 
-/* ----- 추천 배지 ----- */
+/* ----- 추천 배지 (예전 '주차' 버튼 자리) ----- */
 .recommended-badge {
-    font-size: 12px;
-    font-weight: 600;
-    height: 24px !important;
-    min-width: 36px;
-    align-items: center;
-    justify-content: center;
-}
-
-/* ----- 도착 버튼 ----- */
-.arrive-chip {
-    background-color: #FFFFFF;
     position: absolute;
     top: 32px;
     right: 8px;
     transform: translateY(-50%);
-    cursor: pointer;
-    z-index: 2;
-
-    /* 기본은 숨김 */
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity 0.1s ease;
-
-    height: 36px !important;
-    width: 36px !important;
+    display: flex;
     align-items: center;
     justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background-color: #8AB63F;
+    color: #FFFFFF;
+    font-size: 12px;
+    font-weight: 700;
+    letter-spacing: -0.2px;
 }
 
-/* 모바일에서는 '주차' 버튼 항상 표시 */
-@media (max-width: 768px) {
-    .parking-card .arrive-chip {
-        opacity: 1;
-        pointer-events: auto;
-    }
+/* ----- 주차 버튼 ----- */
+.card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-top: 12px;
+    margin-bottom: 2px;
 }
 </style>

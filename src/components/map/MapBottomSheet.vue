@@ -3,7 +3,7 @@
   <div
     ref="sheetElement"
     class="map-bottom-sheet"
-    :class="{ dragging: isDragging, full: snap === 'full' }"
+    :class="{ dragging: isDragging, full: snap === 'full', locked: props.locked }"
     :style="{ height: `${height}px` }"
     @touchstart="onTouchStart"
     @touchmove="onTouchMove"
@@ -12,6 +12,7 @@
     @focusin="onFocusIn"
   >
     <button
+      v-if="!props.locked"
       type="button"
       class="sheet-handle"
       :aria-label="snap === 'full' ? '패널 줄이기' : '패널 펼치기'"
@@ -20,6 +21,11 @@
     >
       <span class="sheet-handle-bar" />
     </button>
+
+    <!-- 패널 맨 위 머리줄 (예: 길찾기 화면의 뒤로 가기). 패널을 전체로 펼쳐도 가려지지 않습니다. -->
+    <div v-if="$slots.header && !isDetailOpen" class="sheet-header">
+      <slot name="header" />
+    </div>
 
     <div v-show="!isDetailOpen" class="sheet-content">
       <slot :open-detail="openDetail" :close-detail="closeDetail" />
@@ -50,17 +56,25 @@ const HALF_RATIO = 0.5;
 const DRAG_START = 6;          // 이만큼 움직여야 드래그로 봅니다 (탭과 구분)
 const FLING_MS = 160;          // 손을 뗄 때 속도를 반영하는 정도
 const CLOSE_DETAIL_GAP = 72;   // 상세를 절반보다 이만큼 더 내리면 닫습니다
+const FIT_GAP = 12;            // 'fit' 높이: 내용 끝 표시(.sheet-fit-end) 아래 여백
 
+const props = defineProps({
+  // 처음 열릴 때 높이 단계 (collapsed / half / threeQuarter / full)
+  defaultSnap: { type: String, default: "half" },
+  // true면 손잡이를 없애고 끌어서 높이를 바꿀 수 없게 고정합니다. (예: 길찾기 입력 화면)
+  locked: { type: Boolean, default: false },
+});
 const emit = defineEmits(["detail-open", "detail-close", "cover-change"]);
 
 const sheetElement = ref(null);
 const containerHeight = ref(0);
-const snap = ref("half");
+const snap = ref(props.defaultSnap);
 const dragHeight = ref(null);
 const isDragging = ref(false);
 const isDetailOpen = ref(false);
+const fitHeight = ref(null);   // 'fit' 단계 높이 (setSnap('fit') 때 잰 값)
 const detailData = ref(null);
-let listSnap = "half"; // 상세를 닫으면 목록을 이 높이로 되돌립니다.
+let listSnap = props.defaultSnap; // 상세를 닫으면 목록을 이 높이로 되돌립니다.
 let resizeObserver = null;
 
 const snapHeights = computed(() => ({
@@ -68,6 +82,7 @@ const snapHeights = computed(() => ({
   half: Math.round(containerHeight.value * HALF_RATIO),
   threeQuarter: Math.round(containerHeight.value * 0.75),
   full: containerHeight.value,
+  fit: fitHeight.value ?? Math.round(containerHeight.value * HALF_RATIO),
 }));
 const height = computed(() => dragHeight.value ?? snapHeights.value[snap.value]);
 
@@ -166,6 +181,7 @@ function endGesture() {
       closeDetail();
     } else {
       const candidates = isDetailOpen.value ? ["half", "threeQuarter", "full"] : ["collapsed", "half", "threeQuarter", "full"];
+      if (!isDetailOpen.value && fitHeight.value != null) candidates.push("fit");
       snap.value = candidates.reduce((best, name) =>
         Math.abs(heights[name] - projected) < Math.abs(heights[best] - projected) ? name : best);
     }
@@ -176,7 +192,7 @@ function endGesture() {
 }
 
 function onTouchStart(event) {
-  if (event.touches.length !== 1) return;
+  if (props.locked || event.touches.length !== 1) return;
   const touch = event.touches[0];
   beginGesture(touch.clientY, event.target);
   gesture.startX = touch.clientX;
@@ -240,8 +256,31 @@ function findScroller(element) {
   return null;
 }
 
+// 'fit': 패널 안의 .sheet-fit-end 표시까지만 보이는 높이 (예: 길찾기 결과 요약)
+function measureFit() {
+  const sheet = sheetElement.value;
+  const marker = sheet?.querySelector(".sheet-content .sheet-fit-end");
+  if (!marker || marker.offsetParent === null) return null;
+  const scroller = findScroller(marker);
+  const bottom = marker.getBoundingClientRect().bottom + (scroller?.scrollTop ?? 0);
+  const fit = Math.round(bottom - sheet.getBoundingClientRect().top + FIT_GAP);
+  return Math.min(containerHeight.value, fit);
+}
+
 function setSnap(name) {
-  if (name in snapHeights.value && !isDetailOpen.value) {
+  if (isDetailOpen.value) return;
+  if (name === "fit") {
+    const fit = measureFit();
+    if (fit == null) {
+      snap.value = "half";
+      return;
+    }
+    fitHeight.value = fit;
+    snap.value = "fit";
+    return;
+  }
+  if (name in snapHeights.value) {
+    fitHeight.value = null;
     snap.value = name;
   }
 }
@@ -268,6 +307,7 @@ defineExpose({ openDetail, closeDetail, setSnap });
 }
 .map-bottom-sheet.dragging { transition: none; }
 .map-bottom-sheet.full { border-radius: 0; }
+.map-bottom-sheet.locked { padding-top: 8px; }
 
 .sheet-handle {
   flex: 0 0 auto;
@@ -282,6 +322,14 @@ defineExpose({ openDetail, closeDetail, setSnap });
   cursor: grab;
   touch-action: none;
 }
+.sheet-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 8px;
+}
+
 .sheet-handle-bar {
   width: 36px;
   height: 4px;

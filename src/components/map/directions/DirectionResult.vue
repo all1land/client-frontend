@@ -1,5 +1,9 @@
 <template>
-  <section class="direction-result container-list" aria-label="길찾기 결과">
+  <section
+    class="direction-result container-list"
+    :class="{ 'direction-result--compact': props.compact }"
+    aria-label="길찾기 결과"
+  >
     <!-- 요약: 총 소요시간 / 도착 예상 시각 / 총 거리 -->
     <v-row no-gutters class="align-center | summary-main">
       <div class="total-duration">{{ formatDuration(totalSeconds) }}</div>
@@ -54,7 +58,10 @@
     >
       경로 안내
     </v-btn>
+    <!-- 모바일 아래 패널은 처음에 여기(요약 + 경로 안내)까지만 보이게 올라옵니다. -->
+    <div class="sheet-fit-end" aria-hidden="true" />
 
+    <template v-if="!props.compact">
     <v-divider class="my-3" />
 
     <!-- 구간별 타임라인 -->
@@ -73,6 +80,7 @@
         <div class="ml-auto | value-text | step-duration">{{ formatDuration(steps[index].seconds) }}</div>
       </v-row>
     </template>
+    </template>
   </section>
 </template>
 
@@ -84,6 +92,11 @@ const props = defineProps({
   result: {
     type: Object,
     required: true,
+  },
+  // true면 요약과 경로 안내 버튼까지만 보여 줍니다. (모바일 결과 화면)
+  compact: {
+    type: Boolean,
+    default: false,
   },
   // 출발 시각 (미지정 시 현재 시각 기준으로 도착 예상 시각 계산)
   departureTime: {
@@ -205,6 +218,14 @@ function formatDistance(meters) {
   padding: 12px;
   background-color: #FFFFFF;
   color: #364153;
+}
+
+/* 요약만 보여 줄 때는 더 볼 내용이 없으므로 스크롤하지 않습니다.
+   (아래 패널이 목록에 주는 overflow 설정보다 우선하도록 !important) */
+.direction-result--compact {
+  overflow: hidden !important;
+  overscroll-behavior: none;
+  touch-action: none;
 }
 
 /* ----- 요약 ----- */

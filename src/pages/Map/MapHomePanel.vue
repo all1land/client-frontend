@@ -1,6 +1,8 @@
 <template>
-  <!-- 검색 (모바일에서는 지도 위쪽 검색바 자리로 옮겨 보여 줍니다) -->
+  <!-- 검색 (모바일에서는 지도 위쪽 검색바 자리로 옮겨 보여 줍니다)
+       모바일 길찾기 화면에 끼워 넣은 목록(embedded)에서는 검색창을 보여 주지 않습니다. -->
   <Teleport
+    v-if="!(props.embedded && isMobile)"
     defer
     to="#map-top-search"
     :disabled="!isMobile || props.embedded"
@@ -18,7 +20,9 @@
       class="inputbox"
       variant="outlined" density="compact" rounded="lg"
       bg-color="#ffffff" base-color="#364153" color="#127ab7"
-      hide-details clearable
+      hide-details clearable persistent-clear
+      menu-icon=""
+      clear-icon="mdi-close"
       :placeholder="selectedCategoryName ? `${selectedCategoryName} 내 장소 검색` : '장소 검색'"
       @keydown.enter.prevent="searchPlaces()"
       @click:clear="searchPlaces('')"
@@ -105,7 +109,7 @@
     </div>
     <div v-else-if="!loading && !places.length" class="state-message">
       <v-icon icon="mdi-map-search-outline" size="18" />
-      <span>현재 지도 영역에 검색 결과가 없습니다.</span>
+      <span>{{ searched ? '검색 결과가 없습니다.' : '현재 지도 영역에 검색 결과가 없습니다.' }}</span>
     </div>
   </div>
 </template>
@@ -128,6 +132,8 @@ const VIEWPORT_DEBOUNCE_MS = 300;
 const ROUTE_SEARCH_STORAGE_KEY = 'route-search';
 const MARKER_TYPE = 'cus-location-mark';
 const BOUNDS_KEYS = ['minLon', 'minLat', 'maxLon', 'maxLat'];
+// 검색어로 찾을 때는 지도에 보이는 영역 대신 강서구 전체(경계에 약간 여유)를 범위로 씁니다.
+const GANGSEO_BOUNDS = { minLon: 126.75, minLat: 37.51, maxLon: 126.90, maxLat: 37.62 };
 
 const MESSAGES = {
   loadFailed: '장소 검색 결과를 불러오지 못했습니다.',
@@ -141,11 +147,18 @@ const props = defineProps({
     type: Boolean,
     default: false,
   },
+  // 길찾기 화면의 도착지 검색창에서 넘겨주는 검색어 (embedded일 때만 사용)
+  searchKeyword: {
+    type: String,
+    default: '',
+  },
 });
 const emit = defineEmits(['update-map-markers', 'show-detail', 'close-detail']);
 const router = useRouter();
 const util = Util.getInstance();
 const selectArrival = inject('selectArrival', null);
+const fitSearchResults = inject('fitSearchResults', null);
+const placePinsHidden = inject('placePinsHidden', ref(false));
 const mapInstance = inject('parkingMap', ref(null));
 const isMobile = useIsMobile();
 const placeListVersion = inject('placeListVersion', ref(0));
@@ -196,6 +209,7 @@ watch(mapInstance, (nextMap) => {
 }, { immediate: true });
 
 watch(placeListVersion, () => { void loadPlaces(1); });
+watch(() => props.searchKeyword, (value) => searchPlaces(String(value ?? '').trim()));
 watch(placeCategoryCode, () => {
   requestId++;
   resetResults();
@@ -256,6 +270,8 @@ function refreshViewport() {
   if (!next || isSameBounds(viewport, next)) return;
 
   viewport = next;
+  // 검색 결과는 강서구 전체에서 찾으므로, 지도를 움직여도 목록을 다시 불러오지 않습니다.
+  if (appliedKeyword) return;
   requestId++;
   loading.value = true;
   clearTimeout(refreshTimer);
@@ -283,11 +299,15 @@ function selectSearchSuggestion(item) {
 }
 
 function searchPlaces(value = String(searchText.value ?? '').trim()) {
+  // 모바일에서 검색하면 키보드를 내려 결과 목록과 지도가 보이게 합니다.
+  if (!props.embedded) document.activeElement?.blur?.();
   appliedKeyword = value;
-  keyword.value = value;
+  keyword.value = value || null; // 빈 값은 null로 두어야 X 버튼이 사라집니다.
   searchText.value = value;
   searched.value = Boolean(value);
   if (value) {
+    // 핀을 숨겨 둔 상태라도 검색하면 결과 핀이 보이도록 '전체'를 다시 켭니다.
+    if (!props.embedded) placePinsHidden.value = false;
     searchHistory.add({ key: value, keyword: value });
     refreshSearchHistory();
   }
@@ -386,7 +406,7 @@ function onListScroll(event) {
 // ----- 목록 조회 ----- //
 
 async function loadPlaces(nextPage = 1) {
-  if (!viewport) return;
+  if (!viewport && !appliedKeyword) return;
 
   const requestedPage = Math.max(1, nextPage);
   const isFirstPage = requestedPage === 1;
@@ -405,6 +425,7 @@ async function loadPlaces(nextPage = 1) {
   try {
     const response = await HttpHandler.listPlaces({
       ...viewport,
+      ...(appliedKeyword ? GANGSEO_BOUNDS : null),
       keyword: appliedKeyword,
       categoryCode: placeCategoryCode.value,
       pageIndex: requestedPage,
@@ -443,7 +464,10 @@ async function loadPlaces(nextPage = 1) {
     pageCount.value = pagination.pageNum;
 
     if (isFirstPage) {
-      emit('update-map-markers', buildMarkers(markers));
+      const builtMarkers = buildMarkers(markers);
+      emit('update-map-markers', builtMarkers);
+      // 지도 홈에서 검색어로 찾았으면 결과가 모두 보이게 지도를 맞춥니다.
+      if (appliedKeyword && !props.embedded) fitSearchResults?.(builtMarkers);
     }
 
   } catch (error) {
@@ -530,6 +554,13 @@ function selectDestination(place) {
 
 .inputbox :deep(.v-icon) {
   color: #6A7282;
+}
+
+/* 검색어 지우기(X): 오른쪽 끝, 배경 없이 길찾기 화면의 X와 같은 회색 */
+.inputbox :deep(.v-field__clearable .v-icon) {
+  color: #B3B7BF;
+  font-size: 22px;
+  opacity: 1;
 }
 
 .inputbox :deep(.v-field--focused .v-field__prepend-inner .v-icon) {

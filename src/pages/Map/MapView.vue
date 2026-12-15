@@ -5,12 +5,21 @@
          모바일 화면에서는 왼쪽 패널 대신 아래에서 올라오는 패널을 씁니다. -->
     <component
       :is="isMobile ? MapBottomSheet : MapSidePannel"
-      v-show="!isGuiding"
+      v-show="!isGuiding && !isMapPicking"
       ref="sidePanel"
       @fold-change="isSidePanelFolded = $event"
       @cover-change="sheetCover = $event"
       @detail-close="focusedMarkerId = null"
+      :default-snap="sheetSnapFor(route.name)"
+      :locked="route.name === 'MapDirections'"
     >
+      <!-- 모바일: 지도 홈이 아닌 화면은 패널 머리줄에 뒤로 가기 (패널이 화면을 다 덮어도 보이도록) -->
+      <!-- (길찾기 화면은 머리줄 대신 출발지 칸 옆 X 버튼으로 나갑니다.) -->
+      <template v-if="isMobile && route.name !== 'MapHome' && route.name !== 'MapDirections'" #header>
+        <button type="button" class="sheet-back-button" aria-label="지도 홈으로" @click="router.push('/map')">
+          <v-icon icon="mdi-arrow-left" size="22" />
+        </button>
+      </template>
       <router-view
         @update-map-markers="setMapMarkers"
         @update-map-route="setMapRoute"
@@ -61,18 +70,20 @@
       @resize-bottom="setGuidanceBottom"
     />
 
-    <div v-show="!isGuiding" class="map-top-controls" :class="{ 'map-top-controls--folded': isSidePanelFolded }">
+    <!-- 모바일 길찾기 결과: 출발지·주차장·도착지 카드가 지도 위쪽에 떠 있습니다. (MapDirectionsPanel이 여기로 옮겨 그림) -->
+    <div v-show="!isGuiding" id="map-top-route" ref="topRouteElement" class="map-top-route"></div>
+
+    <!-- 모바일 길찾기 > 지도에서 선택: 패널을 내리고 지도만 보여 줍니다. 장소 핀을 누르면 도착지로 정합니다. -->
+    <div v-if="isMapPicking" class="map-pick-bar">
+      <button type="button" class="map-pick-back" aria-label="길찾기로 돌아가기" @click="directionsMode = null">
+        <v-icon icon="mdi-chevron-left" size="28" />
+      </button>
+      <span class="map-pick-title">지도에서 선택</span>
+    </div>
+
+    <div v-show="!isGuiding && !isMapPicking" ref="topControlsElement" class="map-top-controls" :class="{ 'map-top-controls--folded': isSidePanelFolded }">
       <!-- 모바일: 맨 위에 검색바(MapHomePanel의 검색창이 여기로 옮겨짐)와 길찾기 버튼, 다른 화면에서는 뒤로 가기 -->
       <div v-show="isSheetMode" class="top-search-row">
-        <button
-          v-if="route.name !== 'MapHome'"
-          type="button"
-          class="top-icon-button"
-          aria-label="지도 홈으로"
-          @click="router.push('/map')"
-        >
-          <v-icon icon="mdi-arrow-left" size="22" />
-        </button>
         <div v-show="route.name === 'MapHome'" id="map-top-search" class="top-search"></div>
         <button
           v-show="route.name === 'MapHome'"
@@ -88,6 +99,7 @@
         v-show="route.name === 'MapHome'"
         :model-value="placeCategoryCode"
         @update:model-value="selectPlaceCategory"
+        v-model:pins-hidden="placePinsHidden"
         @loaded="placeCategoryOptions = $event"
       />
       <MapTypeControl
@@ -105,8 +117,9 @@
       {{ mapRouteError }}
     </v-snackbar>
 
+    <!-- 길찾기 결과 화면에서는 지도 종류 버튼만 남기고 장소 추가·현재 위치 버튼은 숨깁니다. -->
     <button
-      v-show="!isGuiding"
+      v-show="!isGuiding && !isMapPicking && !directionsRouteView"
       ref="placeCreateButton"
       type="button"
       class="place-add-button"
@@ -133,7 +146,7 @@
         </template>
         <MapTypeControl :current-map-type="currentMapType" @change-map-type="changeMapType" />
       </v-menu>
-      <div v-show="!isGuiding" class="location-control">
+      <div v-show="!isGuiding && !directionsRouteView" class="location-control">
         <v-chip class="location-chip" size="small" variant="flat">접속 위치</v-chip>
         <button
           type="button"
@@ -180,8 +193,10 @@ import { createPlaceClusters } from '@/common/PlaceClusters.js';
 import { createMapRoute } from '@/common/MapRoute.js';
 import { createMapGuidance } from '@/common/MapGuidance.js';
 import { useIsMobile } from '@/common/useIsMobile.js';
+import * as HttpHandler from '@/common/HttpHandler.js';
 
 import { fromLonLat, toLonLat, } from "ol/proj";
+import { boundingExtent } from "ol/extent";
 import { defaults as defaultControls, Attribution, ScaleLine } from "ol/control";
 import OpenLayersMap from "ol/Map";
 import View from "ol/View";
@@ -226,6 +241,9 @@ const placeListVersion = ref(0);
 provide('placeListVersion', placeListVersion);
 const placeCategoryCode = ref('');
 provide('placeCategoryCode', placeCategoryCode);
+// 지도 홈에서 '전체'를 꺼서 장소 핀을 숨겼는지 (목록은 그대로, 길찾기 화면에는 영향 없음)
+const placePinsHidden = ref(false);
+provide('placePinsHidden', placePinsHidden);
 const placeCategoryOptions = ref([]);
 provide('placeCategoryOptions', placeCategoryOptions);
 
@@ -247,6 +265,34 @@ function selectArrival(place) {
   else router.push('/map/directions');
 }
 provide('selectArrival', selectArrival);
+
+// 모바일 길찾기 화면의 도착지 고르기 단계: null(기본) / 'search'(도착지 검색) / 'map'(지도에서 선택)
+const directionsMode = ref(null);
+provide('directionsMode', directionsMode);
+// 모바일 길찾기 결과 화면(위: 경로 카드, 가운데: 지도, 아래: 요약)인지. MapDirectionsPanel이 정합니다.
+const directionsRouteView = ref(false);
+provide('directionsRouteView', directionsRouteView);
+const topRouteElement = ref(null);
+const isMapPicking = computed(() =>
+  isSheetMode.value && route.name === 'MapDirections' && directionsMode.value === 'map');
+
+// 지도에서 선택: 누른 핀의 장소 이름을 받아 도착지로 정하고 길찾기 화면으로 돌아갑니다.
+let pickRequestId = 0;
+async function pickArrivalFromMap(data) {
+  if (data?.id == null) return;
+  const requestId = ++pickRequestId;
+  let place = data;
+  try {
+    const response = await HttpHandler.getDetailPlace({ placeId: data.id });
+    if (response?.data && typeof response.data === 'object') place = { ...data, ...response.data };
+  } catch (error) {
+    console.error('장소 정보 조회 실패:', error);
+  }
+  if (requestId !== pickRequestId || !isMapPicking.value) return;
+  if (!util.getPlaceName(place)) place = { ...place, name: '선택한 장소' };
+  selectArrival(place);
+  directionsMode.value = null;
+}
 
 function selectPlaceCategory(code) {
   placeCategoryCode.value = code;
@@ -309,15 +355,26 @@ const sheetCover = ref(null); // { height, half, dragging }: 패널이 가린 �
 const isSheetMode = computed(() => isMobile.value && !isGuiding.value);
 const sheetClass = computed(() => isSheetMode.value && {
   'sheet-mode': true,
-  'sheet-dragging': sheetCover.value?.dragging,
-  'sheet-high': sheetCover.value && sheetCover.value.height > sheetCover.value.half + 8,
+  'sheet-dragging': !isMapPicking.value && sheetCover.value?.dragging,
+  'sheet-high': !isMapPicking.value && sheetCover.value && sheetCover.value.height > sheetCover.value.half + 8,
 });
-const sheetStyle = computed(() => isSheetMode.value && sheetCover.value
-  ? { '--sheet-cover': `${sheetCover.value.height}px` } : null);
+// 지도에서 선택 중에는 패널이 숨겨져 지도를 가리지 않습니다.
+const sheetStyle = computed(() => isSheetMode.value && (sheetCover.value || isMapPicking.value)
+  ? { '--sheet-cover': `${isMapPicking.value ? 0 : sheetCover.value.height}px` } : null);
+
+// 길찾기 화면은 입력과 목록에 집중하도록 패널이 화면 전체를 덮은 채로 시작합니다.
+function sheetSnapFor(routeName) {
+  return routeName === 'MapDirections' ? 'full' : 'half';
+}
 
 // 패널이 절반까지 올라와 있어도 보이는 부분에 오도록, 지도 중심을 아래로 내립니다.
+// 보이는 지도 영역 = 위쪽 검색바·카테고리 아래 ~ 절반 높이 패널 위. 그 가운데에 오도록 중심을 옮깁니다.
 function sheetCenterOffset() {
-  return isSheetMode.value ? (sheetCover.value?.half ?? 0) / 2 : 0;
+  if (!isSheetMode.value) return 0;
+  const half = sheetCover.value?.half ?? 0;
+  const controls = topControlsElement.value;
+  const top = controls?.offsetHeight ? controls.offsetTop + controls.offsetHeight : 0;
+  return (half - top) / 2;
 }
 const route = useRoute();
 
@@ -347,6 +404,7 @@ const mapInstance = shallowRef(null);
 
 provide('parkingMap', mapInstance);
 provide('focusMapLocation', focusMapLocation);
+provide('fitSearchResults', fitSearchResults);
 
 // 경로 안내 모드
 const isGuiding = ref(false);
@@ -365,7 +423,8 @@ const focusedMarkerId = ref(null);
 watch(() => route.path, () => {
   stopGuidance();
   sidePanel.value?.closeDetail();
-  sidePanel.value?.setSnap?.('half');
+  sidePanel.value?.setSnap?.(sheetSnapFor(route.name));
+  directionsMode.value = null;
   isPlaceCreateOpen.value = false;
   isPlacePicking.value = false;
   pickedPlaceLocation.value = null;
@@ -373,8 +432,25 @@ watch(() => route.path, () => {
 // 길찾기 화면을 나가면 도착지 등 입력값을 비워, 다음에 길찾기를 열 때 지난 도착지가 남지 않게 합니다.
 watch(() => route.name, (name, previous) => {
   if (previous === 'MapDirections' && name !== 'MapDirections') clearRouteSearch();
+  // 검색바·카테고리가 다시 그려진 뒤에 높이를 재서 맞춥니다.
+  if (name === 'MapHome' && previous !== 'MapHome') nextTick(centerOnCurrentLocation);
 });
-watch([mapInstance, mapMarkers], syncPlaceClusters);
+// 지도 홈에 들어왔을 때 현재 위치를 아직 모르면, 위치가 잡히는 대로 한 번 맞춥니다.
+watch(currentLocation, () => {
+  if (pendingHomeCenter) centerOnCurrentLocation();
+});
+// 지도에서 선택을 마치면 패널을 다시 화면 전체로 올립니다.
+// 결과 화면을 나가면(입력 화면으로) 패널을 다시 화면 전체로, 돌아오면 요약 높이로 맞춥니다.
+watch(directionsRouteView, (routeView) => {
+  if (!isSheetMode.value || route.name !== 'MapDirections') return;
+  nextTick(() => sidePanel.value?.setSnap?.(routeView ? 'fit' : sheetSnapFor(route.name)));
+});
+watch(isMapPicking, (picking, wasPicking) => {
+  pickRequestId++;
+  if (picking) sidePanel.value?.closeDetail();
+  else if (wasPicking) nextTick(() => sidePanel.value?.setSnap?.(sheetSnapFor(route.name)));
+});
+watch([mapInstance, mapMarkers, placePinsHidden, () => route.name], syncPlaceClusters);
 // 강조(큰 마커)된 장소 자리의 작은 마커는 숨겨 겹쳐 보이지 않게 합니다.
 watch([mapInstance, mapMarkers, focusedMarkerId], () => {
   const focused = mapMarkers.value.find((marker) => marker.id === focusedMarkerId.value);
@@ -392,6 +468,7 @@ onMounted(() => {
   guidance = createMapGuidance(map, baseTileLayer);
   if (pendingRoute) setMapRoute(pendingRoute);
   mapInstance.value = map;
+  centerOnCurrentLocation();
 });
 
 onUnmounted(() => {
@@ -415,6 +492,22 @@ onUnmounted(() => {
 
 // ----- 함수 정의 ----- //
 
+// 지도 홈에 들어오면 현재 위치를 가운데로(목록 패널이 가린 만큼 위로) 적당히 확대해 보여 줍니다.
+let pendingHomeCenter = false;
+function centerOnCurrentLocation() {
+  if (route.name !== 'MapHome') {
+    pendingHomeCenter = false;
+    return;
+  }
+  const location = currentLocation.value;
+  if (!map || !isValidMarkerCoordinate(location?.latitude, location?.longitude)) {
+    pendingHomeCenter = true;
+    return;
+  }
+  pendingHomeCenter = false;
+  focusMapLocation(location);
+}
+
 function clearRouteSearch() {
   try {
     localStorage.removeItem(ROUTE_SEARCH_STORAGE_KEY);
@@ -424,7 +517,7 @@ function clearRouteSearch() {
 }
 
 // 패널은 API 응답을 전달하고, 경로 레이어의 생성·표시·삭제는 MapView에서 관리합니다.
-function setMapRoute(response = null) {
+async function setMapRoute(response = null) {
   pendingRoute = response;
   mapRouteError.value = '';
   showRouteError.value = false;
@@ -434,11 +527,18 @@ function setMapRoute(response = null) {
     routeDraw.clear();
     return;
   }
+  if (isSheetMode.value) {
+    // 결과 화면이 그려진 뒤에 패널 높이를 정합니다: 결과 화면이면 요약 높이, 아니면 절반.
+    await nextTick();
+    if (pendingRoute !== response || !routeDraw) return;
+    sidePanel.value?.setSnap?.(directionsRouteView.value ? 'fit' : 'half');
+  }
   try {
-    // 모바일에서는 경로가 패널에 가리지 않게 절반 높이로 내리고, 그 위쪽에 경로를 맞춥니다.
-    if (isSheetMode.value) sidePanel.value?.setSnap?.('half');
-    const half = sheetCover.value?.half ?? 0;
-    const padding = isSheetMode.value ? [96, 32, half + 32, 32] : undefined;
+    // 모바일에서는 위쪽 경로 카드와 아래 패널 사이에 경로가 다 보이도록 맞춥니다.
+    const bottom = sheetCover.value?.height ?? sheetCover.value?.half ?? 0;
+    const top = topRouteElement.value?.offsetHeight ? topRouteElement.value.offsetTop + topRouteElement.value.offsetHeight : 64;
+    // 위쪽은 핀 아이콘 높이(약 40px)만큼 더 비워 출발지 핀이 카드에 가리지 않게 합니다.
+    const padding = isSheetMode.value ? [top + 56, 40, bottom + 32, 40] : undefined;
     if (!routeDraw.draw(response, { padding })) {
       mapRouteError.value = '표시할 경로 구간이 없습니다.';
       showRouteError.value = true;
@@ -513,6 +613,10 @@ function setMapMarkers(markers = []) {
 }
 
 function syncPlaceClusters() {
+  if (placePinsHidden.value && route.name === 'MapHome') {
+    placeClusters?.setMarkers([]);
+    return;
+  }
   placeClusters?.setMarkers(mapMarkers.value.filter((marker) =>
     marker.type === 'cus-location-mark' && isValidMarkerCoordinate(marker.lat, marker.lng),
   ));
@@ -653,6 +757,35 @@ function focusMapLocation(location, markerKind) {
   return true;
 }
 
+// 장소 검색 결과가 모두 보이도록 지도를 맞춥니다. 모바일은 목록 패널을 절반 높이로 올린 뒤
+// 위쪽 검색바·카테고리와 아래 패널 사이에 핀이 다 들어오게 합니다.
+const topControlsElement = ref(null);
+function fitSearchResults(markers = []) {
+  if (!map) return;
+  const view = map.getView();
+  const coords = markers
+    .filter((marker) => isValidMarkerCoordinate(marker.lat, marker.lng))
+    .map((marker) => fromLonLat([marker.lng, marker.lat], view.getProjection()));
+  if (!coords.length) return;
+
+  let padding;
+  if (isSheetMode.value) {
+    sidePanel.value?.setSnap?.('half');
+    const top = topControlsElement.value
+      ? topControlsElement.value.offsetTop + topControlsElement.value.offsetHeight : 120;
+    const half = sheetCover.value?.half ?? Math.round(map.getSize()[1] / 2);
+    padding = [top + 48, 40, half + 24, 40]; // 위쪽은 핀 아이콘 높이만큼 더 비움
+  } else {
+    padding = [100, 60, 60, isSidePanelFolded.value ? 60 : 380]; // 왼쪽 패널 폭만큼 비움
+  }
+  view.cancelAnimations();
+  view.fit(boundingExtent(coords), {
+    padding,
+    maxZoom: Math.min(view.getMaxZoom(), 17), // 결과가 한 곳뿐이어도 너무 확대하지 않게
+    duration: 500,
+  });
+}
+
 function handleMarkerClick(event) {
   if (isPlacePicking.value) {
     const [lng, lat] = toLonLat(event.coordinate, map.getView().getProjection());
@@ -688,11 +821,16 @@ function handleMarkerClick(event) {
     const representative = members.reduce((first, member) =>
       member.get('marker').id < first.get('marker').id ? member : first,
     ).get('marker');
-    openPlaceMarker(representative.data);
+    if (isMapPicking.value) pickArrivalFromMap(representative.data);
+    else openPlaceMarker(representative.data);
     return;
   }
 
   const data = feature.get('data');
+  if (isMapPicking.value) {
+    if (feature.get('type').startsWith('cus-location-')) pickArrivalFromMap(data);
+    return;
+  }
   if (feature.get('type').startsWith('cus-location-')) openPlaceMarker(data);
   else focusMapLocation(data, 'parking');
 }
@@ -1058,6 +1196,16 @@ function saveMapView() {
   row-gap: 8px;
 }
 .sheet-mode .map-top-controls > * { flex: 1 1 100%; min-width: 0; }
+.sheet-back-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 20px;
+  color: #364153;
+}
+.sheet-back-button:focus-visible { outline: 2px solid #127ab7; outline-offset: -2px; }
 .top-search-row {
   display: flex;
   align-items: center;
@@ -1073,6 +1221,44 @@ function saveMapView() {
   box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
 }
 .top-search :deep(.v-field__outline) { --v-field-border-opacity: 0; }
+.map-top-route {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 10;
+}
+.map-top-route:empty { display: none; }
+.map-pick-bar {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  right: 12px;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 48px;
+  padding: 0 12px 0 4px;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.16);
+}
+.map-pick-back {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 40px;
+  height: 40px;
+  border-radius: 20px;
+  color: #364153;
+}
+.map-pick-back:focus-visible { outline: 2px solid #127ab7; outline-offset: -2px; }
+.map-pick-title {
+  font-size: 17px;
+  font-weight: 600;
+  color: #191f28;
+}
 .top-icon-button {
   flex: 0 0 auto;
   display: flex;
